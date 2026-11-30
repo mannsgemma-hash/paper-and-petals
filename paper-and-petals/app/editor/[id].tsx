@@ -57,6 +57,7 @@ import type { Upload } from '../../src/lib/uploads';
 import { persistUploadFile, deleteUploadFile } from '../../src/lib/uploadFiles';
 import { JOURNAL_TEMPLATES, type JournalTemplate } from '../../src/data/templates';
 import { canvasSource, drawerThumbSource, thumbSource } from '../../src/lib/images';
+import { matchesWords, searchWords } from '../../src/lib/search';
 import { resolveUploadSource } from '../../src/lib/uploadFiles';
 import { fetchCatalogue } from '../../src/services/content';
 import { loadLocalSpreads, saveLocalSpreads } from '../../src/lib/spreads';
@@ -1716,8 +1717,9 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
 
   const q = query.trim().toLowerCase();
   // Search spans the whole owned collection; otherwise show the active category.
+  const words = searchWords(q);
   const allVisibleItems = q
-    ? allOwned.filter((item) => item.name.toLowerCase().includes(q))
+    ? allOwned.filter((item) => matchesWords(words, [item.name, item.category, ...(item.tags ?? [])]))
     : (itemsByCategory[drawerCat] ?? []).filter(
         (item) => item.category !== 'collections' && isOwned(item),
       );

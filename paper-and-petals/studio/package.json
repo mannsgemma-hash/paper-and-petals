@@ -14,7 +14,8 @@
     "prep": "node pipeline/prep.mjs",
     "check-types": "node scripts/check-types.mjs",
     "prune-orphans": "node scripts/prune-orphans.mjs",
-    "notify": "node scripts/notify.mjs"
+    "notify": "node scripts/notify.mjs",
+    "tag": "node scripts/tag.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.40.0",

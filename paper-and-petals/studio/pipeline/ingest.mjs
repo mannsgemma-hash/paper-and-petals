@@ -41,6 +41,7 @@ import { fileTag, isSheetFile, sheetBase, pieceBase } from './lib/image.mjs'
 import { assertSanityToken, preflightSanity } from './lib/auth.mjs'
 import { createClient } from '@sanity/client'
 import Anthropic from '@anthropic-ai/sdk'
+import { TAG_INSTRUCTION, cleanTags } from './lib/tags.mjs'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 
@@ -322,7 +323,8 @@ function itemParams(pngBuf, brandVoice, hint, notes = '') {
       : '') +
     `Reply with ONLY a JSON object:\n` +
     `{ "name": string, "category": one of ${JSON.stringify(CATEGORIES)}, ` +
-    `"tone": one of ${JSON.stringify(TONES)}, "glyph": a Feather icon name, "description": string }`
+    `"tone": one of ${JSON.stringify(TONES)}, "glyph": a Feather icon name, "description": string, ` +
+    `"tags": ${TAG_INSTRUCTION} }`
   return {
     model: MODEL,
     max_tokens: 400,
@@ -342,6 +344,7 @@ function itemParams(pngBuf, brandVoice, hint, notes = '') {
 function normalizeItemMeta(m) {
   if (!CATEGORIES.includes(m.category)) m.category = 'details'
   if (!TONES.includes(m.tone)) m.tone = 'sage'
+  m.tags = cleanTags(m.tags)
   return m
 }
 
@@ -634,6 +637,13 @@ async function processOneImage(dir, filename, { free, brandVoice, hint, notes, s
     tone: meta.tone,
     glyphFallback: meta.glyph,
     description: meta.description,
+    // Metadata cached before tags existed has none — keep whatever `npm run tag`
+    // or the Studio already gave this piece rather than wiping it.
+    ...(meta.tags?.length
+      ? { tags: meta.tags }
+      : existing?.tags?.length
+        ? { tags: existing.tags }
+        : {}),
     asset: imageField(assetId),
     printAsset: imageField(printAssetId),
   }
@@ -944,13 +954,17 @@ let existingItems = new Map()
 let skippedUploads = 0
 
 async function loadExistingItems() {
-  if (DRY_RUN || FORCE_UPLOAD) return
+  // Loaded even with --force-upload: re-uploading must still keep each piece's tags.
+  if (DRY_RUN) return
   try {
     const rows = await sanity.fetch(
-      '*[_type == "item"]{_id, "asset": asset.asset._ref, "print": printAsset.asset._ref}',
+      '*[_type == "item"]{_id, tags, "asset": asset.asset._ref, "print": printAsset.asset._ref}',
     )
     existingItems = new Map(rows.map((r) => [r._id, r]))
-    console.log(`${existingItems.size} item(s) already in Sanity — unchanged art will be skipped.`)
+    console.log(
+      `${existingItems.size} item(s) already in Sanity` +
+        (FORCE_UPLOAD ? ' — re-uploading all (--force-upload).' : ' — unchanged art will be skipped.'),
+    )
   } catch (e) {
     // Can't tell what's there, so upload everything: slower, but never wrong.
     console.warn(`Couldn't list existing items (${e?.message ?? e}) — uploading everything.`)

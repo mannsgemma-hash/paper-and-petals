@@ -19,6 +19,7 @@ const LIVE_ITEMS_QUERY = `*[_type == "item" && (!defined(publishAt) || publishAt
   tier,
   publishAt,
   description,
+  tags,
   glyphFallback,
   tone,
   "assetUrl": asset.asset->url
@@ -35,7 +36,7 @@ const LIVE_COLLECTIONS_QUERY = `*[_type == "collection" && (!defined(publishAt) 
   publishAt,
   "createdAt": _createdAt,
   "coverUrl": cover.asset->url,
-  "items": items[]->{ _id, name, category, glyphFallback, tone, "assetUrl": asset.asset->url, "printUrl": printAsset.asset->url }
+  "items": items[]->{ _id, name, category, tags, glyphFallback, tone, "assetUrl": asset.asset->url, "printUrl": printAsset.asset->url }
 }`
 
 export interface SanityItem {
@@ -47,6 +48,7 @@ export interface SanityItem {
   /** Legacy tier — bridged to `free` until the dataset is reseeded. */
   tier?: 'free' | 'pack' | 'catalogue' | 'paid'
   description?: string
+  tags?: string[]
   glyphFallback?: string
   tone?: string
   assetUrl?: string
@@ -56,6 +58,7 @@ export interface SanityCollectionItem {
   _id: string
   name: string
   category: string
+  tags?: string[]
   glyphFallback?: string
   tone?: string
   assetUrl?: string
@@ -117,6 +120,17 @@ const category = (v: unknown, fallback = 'details'): string => {
   return RETIRED_CATEGORIES[c] ?? c
 }
 
+/** Search tags: strings only, lowercased, capped — anything else is dropped. */
+const tagList = (v: unknown): string[] | undefined => {
+  if (!Array.isArray(v)) return undefined
+  const tags = v
+    .filter((t): t is string => typeof t === 'string')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 20)
+  return tags.length ? tags : undefined
+}
+
 /** A usable remote image source, or undefined — never a half-built object. */
 const imageSource = (url: unknown): { uri: string } | undefined => {
   const u = str(url)
@@ -150,6 +164,7 @@ function collectionItemToRef(ci: SanityCollectionItem): CollectionItemRef {
     glyph: str(ci.glyphFallback, staticMatch?.glyph ?? 'package') as any,
     flowerAsset: (imageSource(ci.assetUrl) ?? staticMatch?.flowerAsset) as any,
     printUrl: str(ci.printUrl) || undefined,
+    tags: tagList(ci.tags),
   }
 }
 
@@ -196,6 +211,7 @@ export function sanityItemToShopItem(si: SanityItem, ctx: ItemContext): ShopItem
     tone: str(si.tone, staticMatch?.tone ?? 'sage') as ShopItem['tone'],
     glyph: str(si.glyphFallback, staticMatch?.glyph ?? 'package') as any,
     desc: str(si.description, staticMatch?.desc ?? ''),
+    tags: tagList(si.tags),
     free,
     collectionIds: ctx.collectionIds,
     isNew: false,

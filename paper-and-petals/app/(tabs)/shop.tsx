@@ -29,6 +29,7 @@ import { screen, track } from '../../src/lib/analytics';
 import { purchaseCollection } from '../../src/lib/revenuecat';
 import { downloadCollectionZip } from '../../src/lib/downloads';
 import { thumbSource, PREVIEW_PX } from '../../src/lib/images';
+import { matchesWords, searchWords } from '../../src/lib/search';
 
 // SCR-06 Shop. Collection-first (bundles only): a grid of collection cards is the
 // primary browse, with a free-items area below filtered by the category chips.
@@ -100,6 +101,7 @@ export default function ShopScreen() {
     c.free ? 'free' : ownedCollections[c.id] ? 'owned' : hasStudio ? 'studio' : 'buy';
 
   const q = query.trim().toLowerCase();
+  const words = useMemo(() => searchWords(query), [query]);
 
   // Changing the filter starts the paging over, so you never land mid-list.
   useEffect(() => {
@@ -122,8 +124,16 @@ export default function ShopScreen() {
   );
 
   const visibleCollections = useMemo(
-    () => withNew.filter((c) => !q || String(c.name ?? '').toLowerCase().includes(q)),
-    [withNew, q],
+    // A collection matches on its own name or on any piece inside it — so
+    // "ribbon" finds every collection with a ribbon in it.
+    () =>
+      withNew.filter(
+        (c) =>
+          !q ||
+          matchesWords(words, [c.name]) ||
+          (c.items ?? []).some((it) => it && matchesWords(words, [it.name, ...(it.tags ?? [])])),
+      ),
+    [withNew, q, words],
   );
 
   const freeItems = useMemo(
@@ -132,9 +142,9 @@ export default function ShopScreen() {
         (it) =>
           it.free &&
           (category === 'all' || it.category === category) &&
-          (!q || String(it.name ?? '').toLowerCase().includes(q)),
+          (!q || matchesWords(words, [it.name, it.category, ...(it.tags ?? [])])),
       ),
-    [shopItems, category, q],
+    [shopItems, category, q, words],
   );
 
   // Resolve a collection's member refs to full ShopItems for the delivery ritual.
