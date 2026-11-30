@@ -135,5 +135,41 @@ stay. Replace this guess with RevenueCat's real numbers after the first month.
   Category campaign as a whole is under ~$5 per trial.
 - **Then:** copy the winning Category keywords into `Category – US` and
   `Category – UK` campaigns (bigger markets, dearer taps) at the same rules.
-- **Later, optional:** a competitor campaign (other journaling apps' names) —
-  allowed, but costly and low-intent; only once the above is profitable.
+- **Later:** the Competitor campaign below — only once the above is profitable.
+
+---
+
+## 7 · Campaign: Competitor (Canva)  — $3/day, a capped test
+
+Shows Paper & Petals when people search other apps' names. Allowed in Apple
+Ads (your own name and screenshots are what show — never theirs), but most
+"Canva" searchers want social posts or slides, not a journal, and the name is
+heavily searched, so taps are dear and few install. Treat it as a test.
+
+**Start only when:** Category has run 4+ weeks with cost per trial under ~$5.
+
+1. **Create Campaign** → Search results → Australia → `Competitor – AU`,
+   daily budget **$3**.
+2. Ad group `Competitor`:
+   - **Search match: OFF**
+   - Default max CPT bid: **$0.80** (low on purpose — win only cheap taps)
+   - Keywords, **Exact**: `canva`, `canva app`
+   - Add later, same rules, apps whose users want stickers or journals:
+     `goodnotes`, `goodnotes stickers`
+3. **Negative keywords** (campaign level, Exact): the brand terms and every
+   Category keyword — those stay in their own campaigns.
+4. **Start.**
+
+**Judge after 2 weeks or ~$40 spent, whichever first:**
+
+| What you see | Do |
+|---|---|
+| Tap-through under ~2% | people don't see it as relevant — pause |
+| ~30 taps and no installs | pause |
+| Cost per trial over $8 | pause; the money does more in Category |
+| Cost per trial under $5 | keep; raise budget slowly, same rules as Category |
+
+Never put other apps' names in the App Store **keywords** field — Apple rejects
+that (guideline 2.3.7). Bidding on them in Apple Ads is a different thing and
+is allowed. If a trademark owner complains, Apple may stop the keyword; just
+remove it.

@@ -38,8 +38,11 @@ of each section; move an item to "Done" (or delete it) when it ships.
   needs the App Store app ID (App Store Connect → App Information → Apple ID).
 - **App Preview video** (15–30 s, on the product page) cut from a screen
   recording.
-- **Competitor-name Apple Ads campaign** — only once Category is profitable
-  (see ADS.md).
+- **Competitor Apple Ads campaign: "Canva"** (then GoodNotes) — a capped
+  $3/day test, only once Category is under ~$5 per trial for 4+ weeks.
+  Settings and stop rules: ADS.md §7.
+- **Short videos: TikTok, Pinterest, Reels** — weekly recording session, six
+  recurring video types, tracked App Store links (`&ct=tiktok`); judge after 6 weeks.
 
 ## Subscriptions
 - **In-app "Manage subscription" with a retention offer** (RevenueCat Customer
