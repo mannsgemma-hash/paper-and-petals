@@ -14,6 +14,13 @@ of each section; move an item to "Done" (or delete it) when it ships.
   its on-screen resolution (`canvasSource`); these still draw the old way and
   may look soft at full-page size.
 
+- **Remove background on uploads** (1.2). On-device with Apple's Vision
+  "lift subject" (iOS 17+), plus a simpler "remove white background" for art
+  scanned on plain paper. A small local Expo module in Swift; the result saves
+  as a new upload, keeping the original. Nothing leaves the device, so no
+  privacy changes. Needs device builds to test; Android would need ML Kit
+  separately.
+
 ## Shop
 - **Browsing by theme/season** — at ~10 collections a month the shop passes
   60–70 by spring, where one long list stops working. Needs a `theme` field on
@@ -50,6 +57,7 @@ of each section; move an item to "Done" (or delete it) when it ships.
 
 ## Done
 - **1.1:** iPhone (editor turns landscape on phones; round header buttons
-  upright), "New this week" shop row, Sounds button in the editor top bar,
+  upright, floating controls and full-screen panels in the editor, ♪ button),
+  "New this week" shop row, Sounds button in the editor top bar,
   measured home tour rings.
 - **No build:** English (UK) keywords, Studio win-back offer (APPSTORE.md §9–10).
