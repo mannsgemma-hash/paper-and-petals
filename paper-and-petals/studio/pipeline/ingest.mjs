@@ -121,7 +121,22 @@ const PUBLISH = !DRAFTS
 const FORCE_BG = hasFlag('--remove-bg')
 const NO_BG = hasFlag('--no-bg')
 const BATCH = hasFlag('--batch') // generate all metadata via the Batch API (~50% cheaper, slower)
-const MODEL = getOpt('--model', 'claude-haiku-4-5')
+const MODEL = getOpt('--model', 'claude-haiku-5-5')
+// How hard Claude thinks before answering. Cataloguing one picture is a simple
+// job, so `low` keeps it quick and cheap; `--effort medium` if names or tags
+// ever read as careless.
+const EFFORT = getOpt('--effort', 'low')
+// Haiku 4.5 and older reject the effort setting, so `--model claude-haiku-4-5` still works.
+const effortParam = /^claude-(haiku-4|3)/.test(MODEL) ? {} : { output_config: { effort: EFFORT } }
+if (!['low', 'medium', 'high'].includes(EFFORT)) {
+  console.error('--effort must be low, medium or high.')
+  process.exit(1)
+}
+/**
+ * Room for the reply. Haiku 5.5 thinks before answering and that thinking
+ * counts here, so this is well above the ~200 tokens the JSON itself needs.
+ */
+const REPLY_TOKENS = 4000
 const INPUT_DIR = path.resolve(getOpt('--input', path.join(SCRIPT_DIR, '..', 'incoming')))
 const PRUNE = hasFlag('--prune')
 
@@ -303,6 +318,11 @@ async function processImage(buf) {
 
 /** Pull the first JSON object out of a model reply (tolerates prose / code fences). */
 function parseJson(resp) {
+  // Say why there is no JSON, rather than "no JSON in model reply".
+  if (resp.stop_reason === 'refusal') {
+    throw new Error(`Claude declined this one (${resp.stop_details?.category ?? 'no reason given'})`)
+  }
+  if (resp.stop_reason === 'max_tokens') throw new Error('reply was cut off before the JSON')
   const text = resp.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
   const body = fenced ? fenced[1] : text
@@ -327,7 +347,8 @@ function itemParams(pngBuf, brandVoice, hint, notes = '') {
     `"tags": ${TAG_INSTRUCTION} }`
   return {
     model: MODEL,
-    max_tokens: 400,
+    max_tokens: REPLY_TOKENS,
+    ...effortParam,
     system: brandVoice,
     messages: [
       {
@@ -366,7 +387,8 @@ async function collectionMetadata(brandVoice, folderName, members, notes = '') {
     `"suggestedPrice": a USD number 1.99–6.99 scaled to the piece count, ending in .99 }`
   const resp = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: 400,
+    max_tokens: REPLY_TOKENS,
+    ...effortParam,
     system: brandVoice,
     messages: [{ role: 'user', content: [{ type: 'text', text: instruction }] }],
   })

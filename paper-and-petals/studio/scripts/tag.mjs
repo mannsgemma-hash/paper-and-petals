@@ -17,6 +17,7 @@
 //   npm run tag -- --yes --limit 20  # try it on 20 pieces first, check them in Studio
 //   npm run tag -- --yes             # tag every untagged piece
 //   npm run tag -- --yes --all       # re-tag everything (replaces existing tags)
+//   npm run tag -- --effort medium   # Claude thinks harder (default low)
 //
 // On Windows PowerShell, both keys as for ingest:
 //   $env:ANTHROPIC_API_KEY="sk-ant-…"
@@ -37,12 +38,20 @@ const YES = has('--yes')
 const ALL = has('--all')
 const LIMIT = opt('--limit') ? Number(opt('--limit')) : Infinity
 // Same model ingest uses by default, so old and new pieces are tagged alike.
-const MODEL = opt('--model') ?? 'claude-haiku-4-5'
+const MODEL = opt('--model') ?? 'claude-haiku-5-5'
+// Thinking effort: tagging is a quick look at one picture, so `low`.
+const EFFORT = opt('--effort') ?? 'low'
+// Haiku 4.5 and older reject the effort setting, so `--model claude-haiku-4-5` still works.
+const effortParam = /^claude-(haiku-4|3)/.test(MODEL) ? {} : { output_config: { effort: EFFORT } }
 /** Batch requests per submission — results are saved after each. */
 const CHUNK = 500
 /** The image size sent: plenty to recognise a piece, cheap in tokens. */
 const VISION_PX = 512
 
+if (!['low', 'medium', 'high'].includes(EFFORT)) {
+  console.error('--effort must be low, medium or high.')
+  process.exit(1)
+}
 if (opt('--limit') && !(LIMIT > 0)) {
   console.error('--limit takes a number, e.g. --limit 20')
   process.exit(1)
@@ -63,6 +72,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** Pull the first JSON object out of a reply (tolerates prose / code fences). */
 function parseJson(message) {
+  if (message.stop_reason === 'refusal') throw new Error('declined')
+  if (message.stop_reason === 'max_tokens') throw new Error('cut off')
   const text = message.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
   const start = text.indexOf('{')
   const end = text.lastIndexOf('}')
@@ -80,7 +91,9 @@ function params(item) {
     .join('\n')
   return {
     model: MODEL,
-    max_tokens: 300,
+    // Haiku 5.5's thinking counts here too — far more room than the tags need.
+    max_tokens: 2000,
+    ...effortParam,
     messages: [
       {
         role: 'user',
@@ -117,9 +130,9 @@ async function main() {
     return
   }
 
-  // Rough: a 512px image plus the prompt is ~600 input tokens, ~60 out; Haiku 4.5
-  // in a batch is $0.50 / $2.50 per million. A guide, not a quote.
-  const dollars = (todo.length * (600 * 0.5 + 60 * 2.5)) / 1e6
+  // Rough: a 512px image plus the prompt is ~800 input tokens, ~300 out with
+  // thinking; Haiku 5.5 in a batch is $0.05 / $0.25 per million. A guide only.
+  const dollars = (todo.length * (800 * 0.05 + 300 * 0.25)) / 1e6
   console.log(
     `${todo.length} piece(s) to ${ALL ? 're-tag' : 'tag'} with ${MODEL} — roughly US$${Math.max(dollars, 0.01).toFixed(2)}.`,
   )

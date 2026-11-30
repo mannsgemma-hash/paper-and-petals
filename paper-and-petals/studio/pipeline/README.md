@@ -121,7 +121,7 @@ installed.
 ```bash
 npm run ingest                       # process everything → Sanity, LIVE
 npm run ingest -- --dry-run          # process + metadata only → pipeline/out/, no upload (cheap test)
-npm run ingest -- --model claude-opus-4-8   # higher-quality metadata (default: claude-haiku-4-5, pennies)
+npm run ingest -- --model claude-opus-4-8   # higher-quality metadata (default: claude-haiku-5-5, pennies; `--effort medium` for more care)
 npm run ingest -- --remove-bg        # force background removal even on transparent PNGs
 npm run ingest -- --no-bg            # never remove background
 npm run ingest -- --drafts           # park in Studio for review instead of going live
