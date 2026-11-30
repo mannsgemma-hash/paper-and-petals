@@ -164,7 +164,7 @@ const editorTour = (r: TourRefs, phone = false): TourStep[] => {
   {
     icon: 'rotate-ccw',
     title: phone ? 'The ••• menu' : 'Sounds, undo & share',
-    body: (phone ? 'Everything else lives under •••: rename the journal, play a cosy soundscape, undo and redo any change,' : 'Play a cosy soundscape while you work, undo and redo any change,')
+    body: (phone ? 'The ♪ button plays a cosy soundscape while you work. Everything else lives under •••: rename the journal, undo and redo any change,' : 'Play a cosy soundscape while you work, undo and redo any change,')
       + ' copy and paste pieces, zoom, see your layers, and share or save a picture of your finished spread.',
     targets: [r.topRight],
     card: { top: 70, right: 20 },
@@ -3546,6 +3546,7 @@ export default function EditorScreen() {
     <>
             {/* Soundscapes — in the top bar, with a label, so it isn't
                 forgotten among the side tools. Lit while a sound plays. */}
+{!phoneLayout && (
             <Pressable
               style={[styles.layersBtn, styles.soundBtn, (showSoundPanel || soundPlaying) && styles.soundBtnActive]}
               onPress={() => setShowSoundPanel((v) => !v)}
@@ -3560,6 +3561,7 @@ export default function EditorScreen() {
                 Sounds
               </Text>
             </Pressable>
+            )}
             {/* Undo */}
             <Pressable
               style={[styles.iconBtn, !canUndo && styles.dimmed]}
@@ -3867,6 +3869,15 @@ export default function EditorScreen() {
                     accessibilityLabel="Menu"
                   >
                     <Feather name="more-horizontal" size={20} color={menuOpen ? theme.palette.cream : theme.color.fg1} />
+                  </Pressable>
+                  {/* Sounds gets its own button on a phone too — inside the
+                      menu it would be forgotten again. Lit while one plays. */}
+                  <Pressable
+                    style={[styles.phoneBtn, (showSoundPanel || soundPlaying) && styles.phoneBtnActive]}
+                    onPress={() => { setMenuOpen(false); setShowSoundPanel((v) => !v); }}
+                    accessibilityLabel="Soundscapes"
+                  >
+                    <Feather name="music" size={18} color={showSoundPanel || soundPlaying ? theme.palette.cream : theme.palette.forest} />
                   </Pressable>
                 </View>
 
