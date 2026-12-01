@@ -311,7 +311,14 @@ function LegalModal({
 }) {
   const copy = doc ? LEGAL_COPY[doc] : null;
   return (
-    <Modal visible={!!doc} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={!!doc}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+      // Portrait-only by default on iPhone; let it turn with the phone.
+      supportedOrientations={['portrait', 'landscape']}
+    >
       {/* The tap-to-close scrim sits BEHIND the card rather than around it: a
           Pressable wrapping the card took the touches the ScrollView needed,
           so the long legal text couldn't be scrolled. */}

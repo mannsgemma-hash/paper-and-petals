@@ -67,6 +67,7 @@ import { Tour, type TourStep } from '../../src/components/Tour';
 import { screen, track } from '../../src/lib/analytics';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import * as ScreenOrientation from 'expo-screen-orientation';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SOUNDSCAPES, type SoundscapeId } from '../../src/lib/soundscapes';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -1101,22 +1102,34 @@ function PlacedItemView({
   // copy, snapping the art back to where it first appeared while its controls
   // stayed put. Giving React the current geometry every render means a commit
   // can only ever restate where the piece really is.
+  // Position is a TRANSFORM, not left/top. Layout props driven by Reanimated
+  // can be overwritten by any React re-render that lands mid-drag or just
+  // after it (the new architecture commits React's own values over the
+  // animated ones), which showed as pieces jumping back and forth or vanishing.
+  // Transforms are applied straight to the native view, so a re-render can't
+  // snap them back. The view sits at 0,0 and is translated to its place; a
+  // transform rotates about the view's centre, exactly as before.
   const baseGeom = {
     position: 'absolute' as const,
-    left: item.x - item.w / 2,
-    top: item.y - item.h / 2,
+    left: 0,
+    top: 0,
     width: item.w,
     height: item.h,
-    transform: [{ rotate: `${item.rotate}deg` }],
+    transform: [
+      { translateX: item.x - item.w / 2 },
+      { translateY: item.y - item.h / 2 },
+      { rotate: `${item.rotate}deg` },
+    ],
   };
 
   const animStyle = useAnimatedStyle(() => ({
-    position: 'absolute' as const,
-    left: tx.value - itemW.value / 2,
-    top: ty.value - itemH.value / 2,
     width: itemW.value,
     height: itemH.value,
-    transform: [{ rotate: `${rot.value}deg` }],
+    transform: [
+      { translateX: tx.value - itemW.value / 2 },
+      { translateY: ty.value - itemH.value / 2 },
+      { rotate: `${rot.value}deg` },
+    ],
     // Plain depth. The selected item used to be lifted half a layer so its own
     // frame and handles would clear whatever sat beneath it — the controls are
     // a separate sibling layer now (see overlayStyle), so the art can simply
@@ -1133,12 +1146,13 @@ function PlacedItemView({
    * every item, while the art itself keeps its real depth.
    */
   const overlayStyle = useAnimatedStyle(() => ({
-    position: 'absolute' as const,
-    left: tx.value - itemW.value / 2,
-    top: ty.value - itemH.value / 2,
     width: itemW.value,
     height: itemH.value,
-    transform: [{ rotate: `${rot.value}deg` }],
+    transform: [
+      { translateX: tx.value - itemW.value / 2 },
+      { translateY: ty.value - itemH.value / 2 },
+      { rotate: `${rot.value}deg` },
+    ],
     zIndex: SELECTION_Z,
   }));
 
@@ -2234,6 +2248,7 @@ interface TextEditorModalProps {
 function TextEditorModal({ item, onChange, onClose, full }: TextEditorModalProps) {
   const [text, setText] = useState(item.text ?? '');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const insets = useSafeAreaInsets();
   const fontKey = item.fontKey ?? JOURNAL_FONTS[0].key;
   const color = item.color ?? theme.palette.charcoal;
   const align = item.align ?? 'center';
@@ -2358,7 +2373,15 @@ function TextEditorModal({ item, onChange, onClose, full }: TextEditorModalProps
       {full ? (
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.textFullCard}
+          style={[
+            styles.textFullCard,
+            {
+              paddingLeft: insets.left + 24,
+              paddingRight: insets.right + 24,
+              paddingTop: insets.top + 14,
+              paddingBottom: insets.bottom + 14,
+            },
+          ]}
         >
           <View style={styles.templateHeader}>
             <Text style={styles.textModalTitle}>Write something</Text>
@@ -2738,6 +2761,14 @@ export default function EditorScreen() {
   // Where the closed drawer waits: just off the right edge. On a phone the
   // drawer is the full width, so that is the screen width.
   const drawerOff = phoneLayout ? screenW + 40 : 420;
+  const insets = useSafeAreaInsets();
+  /** Full-screen phone panels: keep their contents clear of the notch and home bar. */
+  const safePad = {
+    paddingLeft: insets.left + 24,
+    paddingRight: insets.right + 24,
+    paddingTop: insets.top + 14,
+    paddingBottom: insets.bottom + 14,
+  };
   useEffect(() => {
     // The editor turns the phone sideways after opening, so the width changes
     // under a closed drawer — keep it out of sight.
@@ -4193,6 +4224,7 @@ export default function EditorScreen() {
             styles.drawer,
             isPhone && styles.drawerCompact,
             phoneLayout && styles.drawerFull,
+            phoneLayout && { paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom },
             drawerAnimStyle,
           ]}
         >
@@ -4413,7 +4445,7 @@ export default function EditorScreen() {
         {shapePickerOpen && (
           <View style={styles.textModalScrim}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setShapePickerOpen(false)} />
-            <View style={[styles.templateCard, phoneLayout && styles.fullCard]}>
+            <View style={[styles.templateCard, phoneLayout && styles.fullCard, phoneLayout && safePad]}>
               <View style={styles.templateHeader}>
                 <View>
                   <Text style={styles.drawerEyebrow}>SOLID SHAPES</Text>
@@ -5349,7 +5381,9 @@ const styles = StyleSheet.create({
   },
   drawerCompact: { width: 340 },
   // Phone: the drawer covers the whole editor, closed with its ✕.
-  drawerFull: { left: 0, width: '100%', borderLeftWidth: 0, zIndex: 200 },
+  // Pinned to BOTH edges: a percentage width is measured inside the safe-area
+  // margins on a notched iPhone, which left a strip uncovered on the right.
+  drawerFull: { left: 0, right: 0, width: 'auto', borderLeftWidth: 0, zIndex: 200 },
   drawerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -5975,8 +6009,11 @@ const styles = StyleSheet.create({
   },
   customSwatch: { alignItems: 'center', justifyContent: 'center' },
   textFullCard: {
-    width: '100%',
-    height: '100%',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     backgroundColor: theme.color.surface,
     paddingHorizontal: 24,
     paddingVertical: 14,
@@ -6035,9 +6072,14 @@ const styles = StyleSheet.create({
   // Template picker
   /** Phone: a panel that fills the editor (inside the safe area). */
   fullCard: {
-    width: '100%',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: 'auto',
     maxWidth: '100%',
-    height: '100%',
+    height: 'auto',
     maxHeight: '100%',
     borderRadius: 0,
     paddingHorizontal: 24,
