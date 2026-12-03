@@ -20,6 +20,13 @@ of each section; move an item to "Done" (or delete it) when it ships.
   as a new upload, keeping the original. Nothing leaves the device, so no
   privacy changes. Needs device builds to test; Android would need ML Kit
   separately.
+- **Photo to sticker: "Snap a keepsake"** (after remove-background). The user
+  photographs a real item, such as a movie ticket, a pressed flower or a
+  wrapper, and it becomes a cut-out piece in their library. Camera, then the
+  remove-background step above, then save as an upload. Flat items like
+  tickets may also want auto-straighten (Vision rectangle detection) so they
+  don't look skewed. Most of the work is the remove-background module; this
+  adds a camera entry point to the drawer and the camera permission text.
 
 ## Shop
 - **Browsing by theme/season** — at ~10 collections a month the shop passes
