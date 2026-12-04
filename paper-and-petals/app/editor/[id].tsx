@@ -1749,6 +1749,12 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         .slice(0, 8)
     : [];
 
+  /** Collection names a piece belongs to, for its label. Free loose pieces have none. */
+  const collectionNamesFor = (item: ShopItem) =>
+    (item.collectionIds ?? [])
+      .map((cid) => collections.find((c) => c.id === cid)?.name)
+      .filter((n): n is string => !!n);
+
   const renderTile = (item: ShopItem, keyPrefix = '') => {
     const toneKey = item.tone as keyof typeof SHOP_TONES;
     const tone = SHOP_TONES[toneKey] ?? SHOP_TONES.sage;
@@ -1769,6 +1775,18 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
           ]}
           onPress={() =>
             placeItem({ id: item.id, glyph: item.glyph, tone: item.tone, flowerAsset: item.flowerAsset })
+          }
+          // Touch has no hover: press and hold shows the same label, and
+          // lifting the finger hides it without placing the piece.
+          onLongPress={() => setHoveredItemId(keyPrefix + item.id)}
+          delayLongPress={350}
+          onPressOut={() =>
+            setHoveredItemId((cur) => (cur === keyPrefix + item.id ? null : cur))
+          }
+          accessibilityLabel={
+            collectionNamesFor(item).length
+              ? `${item.name}, from ${collectionNamesFor(item).join(', ')}`
+              : item.name
           }
           {...({
             onPointerEnter: () => setHoveredItemId(keyPrefix + item.id),
@@ -1795,7 +1813,12 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         </Pressable>
         {isHovered && (
           <View style={styles.itemTooltip} pointerEvents="none">
-            <Text style={styles.tooltipText}>{item.name}</Text>
+            <Text style={styles.tooltipText} numberOfLines={2}>{item.name}</Text>
+            {collectionNamesFor(item).length > 0 && (
+              <Text style={styles.tooltipSub} numberOfLines={2}>
+                {collectionNamesFor(item).join(' · ')}
+              </Text>
+            )}
           </View>
         )}
       </View>
@@ -5626,8 +5649,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: '100%',
     left: '50%',
-    marginLeft: -50,
-    width: 100,
+    marginLeft: -70,
+    width: 140,
     backgroundColor: theme.color.surface,
     borderWidth: 1,
     borderColor: theme.palette.hairline,
@@ -5643,6 +5666,14 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.ui,
     fontSize: 12,
     color: theme.color.fg1,
+  },
+  // Collection name under the item name in the item tooltip.
+  tooltipSub: {
+    fontFamily: theme.font.ui,
+    fontSize: 11,
+    color: theme.color.fg3,
+    textAlign: 'center',
+    marginTop: 2,
   },
   drawerFooter: {
     padding: 14,
