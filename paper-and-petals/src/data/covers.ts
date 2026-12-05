@@ -16,8 +16,6 @@ export const JOURNAL_COVERS: JournalCoverArt[] = [
   { key: 'lavender', label: 'Lavender', source: require('../../assets/covers/journal_lavender_no_background.png') },
   { key: 'autumn', label: 'Autumn', source: require('../../assets/covers/journal_autumn_no_background.png') },
   { key: 'cottage', label: 'Cottage', source: require('../../assets/covers/journal_cottage2_no_background.png') },
-  { key: 'paris', label: 'Paris', source: require('../../assets/covers/journal_paris_no_background.png') },
-  { key: 'paris2', label: 'Paris Nights', source: require('../../assets/covers/journal_paris2_no_background.png') },
   { key: 'linen', label: 'Linen', source: require('../../assets/covers/journal_linen_no_background.png') },
   { key: 'classic', label: 'Classic', source: require('../../assets/covers/journal_no_background.png') },
   { key: 'seaside', label: 'Seaside', source: require('../../assets/covers/journal_seaside_no_background.png') },
@@ -28,8 +26,16 @@ export const JOURNAL_COVERS: JournalCoverArt[] = [
   { key: 'midnight', label: 'Midnight', source: require('../../assets/covers/journal_midnight_no_background.png') },
 ];
 
+// Covers taken out of the picker. Journals saved with one of these keys show
+// the replacement instead, so nobody's existing journal loses its cover.
+const RETIRED_COVERS: Record<string, string> = {
+  paris: 'wanderlust',
+  paris2: 'wanderlust',
+};
+
 export function coverSource(key?: string): number | undefined {
-  return JOURNAL_COVERS.find((c) => c.key === key)?.source;
+  const k = key && RETIRED_COVERS[key] ? RETIRED_COVERS[key] : key;
+  return JOURNAL_COVERS.find((c) => c.key === k)?.source;
 }
 
 /** A cover key chosen at random — used when a fresh journal has no pick yet. */
