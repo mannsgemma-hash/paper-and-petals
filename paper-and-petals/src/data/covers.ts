@@ -20,6 +20,12 @@ export const JOURNAL_COVERS: JournalCoverArt[] = [
   { key: 'paris2', label: 'Paris Nights', source: require('../../assets/covers/journal_paris2_no_background.png') },
   { key: 'linen', label: 'Linen', source: require('../../assets/covers/journal_linen_no_background.png') },
   { key: 'classic', label: 'Classic', source: require('../../assets/covers/journal_no_background.png') },
+  { key: 'seaside', label: 'Seaside', source: require('../../assets/covers/journal_seaside_no_background.png') },
+  { key: 'holly', label: 'Winter Holly', source: require('../../assets/covers/journal_holly_no_background.png') },
+  { key: 'christmas', label: 'Christmas', source: require('../../assets/covers/journal_christmas_no_background.png') },
+  { key: 'wanderlust', label: 'Wanderlust', source: require('../../assets/covers/journal_wanderlust_no_background.png') },
+  { key: 'rose', label: 'Rose Garden', source: require('../../assets/covers/journal_rose_no_background.png') },
+  { key: 'midnight', label: 'Midnight', source: require('../../assets/covers/journal_midnight_no_background.png') },
 ];
 
 export function coverSource(key?: string): number | undefined {
