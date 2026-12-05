@@ -81,6 +81,8 @@ const PAGE_W = SPREAD_W / 2;
 const PHONE_RAIL = 72;
 /** Phone layout: breathing room above and below the spread. */
 const PHONE_GAP = 6;
+/** Padding round the spread in the canvas (canvasScrollHContent) on iPad. */
+const CANVAS_PAD = 24;
 const DEFAULT_ITEM_SIZE = 120;
 const MIN_ITEM_SIZE = 60;
 // No practical upper bound: items may be sized larger than a page, in which
@@ -2739,13 +2741,25 @@ export default function EditorScreen() {
   const [areaBox, setAreaBox] = useState<{ w: number; h: number } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
-  const baseScale =
-    phoneLayout && areaBox
+  // iPad is sized from the measured canvas too. It used to be sized from the
+  // whole screen less a guess for the chrome, which in landscape on most iPads
+  // made the spread taller than the area it scrolls in (by 10-20pt), so the
+  // canvas scroll view had something to scroll and the page could shift under
+  // a drag. CANVAS_PAD matches canvasScrollHContent's padding.
+  const baseScale = areaBox
+    ? phoneLayout
       ? Math.max(
           0.2,
           Math.min((areaBox.w - PHONE_RAIL * 2) / SPREAD_W, (areaBox.h - PHONE_GAP * 2) / SPREAD_H),
         )
-      : Math.min(canvasW / SPREAD_W, canvasH / SPREAD_H) * 0.9;
+      : Math.max(
+          0.2,
+          Math.min(
+            (areaBox.w - CANVAS_PAD * 2) / SPREAD_W,
+            (areaBox.h - CANVAS_PAD * 2) / SPREAD_H,
+          ) * 0.96,
+        )
+    : Math.min(canvasW / SPREAD_W, canvasH / SPREAD_H) * 0.9;
   const spreadScale = baseScale * zoom;
 
   // ── Page flip animation ───────────────────────────────────────────────────
@@ -5008,7 +5022,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    padding: CANVAS_PAD,
   },
   spreadContainer: {
     // Fixed layout box (SPREAD × baseScale); zoom only changes the transform.
