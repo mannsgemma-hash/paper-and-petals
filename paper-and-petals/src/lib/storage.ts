@@ -124,6 +124,11 @@ export interface Prefs {
   notifyCollections: boolean;
   /** OneSignal tag `notify_reminders` — a nudge after a couple of weeks away. */
   notifyReminders: boolean;
+  /**
+   * Stamp "made with Paper & Petals" on exported spreads. Only Studio members
+   * can turn it off; free exports always carry it (see editor exportSpread).
+   */
+  exportMark: boolean;
 }
 
 // Notifications start off: Apple only allows promotional pushes to people who
@@ -134,6 +139,7 @@ export const DEFAULT_PREFS: Prefs = {
   notifyNewItems: false,
   notifyCollections: false,
   notifyReminders: false,
+  exportMark: true,
 };
 
 const KEY_PREFS = 'pp:prefs';
