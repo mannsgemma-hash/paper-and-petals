@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../src/components/Screen';
 import { Wordmark } from '../../src/components/Wordmark';
 import { theme } from '../../src/theme/theme';
@@ -44,7 +45,7 @@ type HomeTourRefs = {
  * buttons (see Tour), so they fit the iPad's labelled buttons and the iPhone's
  * round ones alike.
  */
-const homeTour = (r: HomeTourRefs): TourStep[] => [
+const homeTour = (r: HomeTourRefs, insets: EdgeInsets): TourStep[] => [
   {
     icon: 'book',
     title: 'Your bookshelf',
@@ -56,21 +57,21 @@ const homeTour = (r: HomeTourRefs): TourStep[] => [
     title: 'The shop',
     body: 'Browse curated collections of papers, stickers and treasures. There’s a free starter set, and new collections arrive every week.',
     targets: [r.shop],
-    card: { top: 100, right: 24 },
+    card: { top: insets.top + 100, right: 24 },
   },
   {
     icon: 'download',
     title: 'My library',
     body: 'A Studio subscription unlocks every collection in the app. Buy a collection outright and it’s yours forever — you can even download the high-res art here for printing at home.',
     targets: [r.library],
-    card: { top: 100, right: 24 },
+    card: { top: insets.top + 100, right: 24 },
   },
   {
     icon: 'feather',
     title: 'A little prompt',
     body: 'Every day brings a gentle crafting prompt down here — a nudge when you don’t know what to make.',
     targets: [r.prompt],
-    card: { bottom: 100, left: '50%', width: 340, marginLeft: -170 },
+    card: { bottom: insets.bottom + 100, left: '50%', width: 340, marginLeft: -170 },
   },
 ];
 
@@ -101,6 +102,10 @@ export default function HomeScreen() {
   const dragDX = useRef(new Animated.Value(0)).current;
   const dragState = useRef({ dragging: false, lastDX: 0 });
   const { width, height } = useWindowDimensions();
+  // The brand row, buttons, prompt and dots are absolutely positioned, so
+  // Screen's SafeAreaView padding doesn't move them. Offset them by hand so
+  // the iPhone status bar and home indicator don't cover them.
+  const insets = useSafeAreaInsets();
   const compact = height < 560;
   // iPhone held upright: no room for the name and three labelled buttons.
   const narrow = width < 600;
@@ -188,13 +193,13 @@ export default function HomeScreen() {
   return (
     <Screen>
       {/* Top-left: logo + wordmark */}
-      <View style={styles.brandRow}>
+      <View style={[styles.brandRow, { top: insets.top + 22 }]}>
         <Image source={logoSage} style={styles.brandLogo} />
         {!narrow && <Wordmark size={22} />}
       </View>
 
       {/* Top-right: shop + library + settings */}
-      <View style={styles.topActions}>
+      <View style={[styles.topActions, { top: insets.top + 24 }]}>
         <TopButton
           ref={tourRefs.shop}
           compact={narrow}
@@ -267,13 +272,13 @@ export default function HomeScreen() {
       </View>
 
       {/* Prompt of the day — a soft nudge, never a nag */}
-      <View ref={tourRefs.prompt} style={styles.promptRibbon} pointerEvents="none">
+      <View ref={tourRefs.prompt} style={[styles.promptRibbon, { bottom: insets.bottom + 54 }]} pointerEvents="none">
         <Feather name="feather" size={13} color={theme.palette.terracotta} />
         <Text style={styles.promptText} numberOfLines={1}>{promptOfTheDay()}</Text>
       </View>
 
       {/* Page indicators */}
-      <View style={styles.dots}>
+      <View style={[styles.dots, { bottom: insets.bottom + 28 }]}>
         {journals.map((j, i) => (
           <Pressable key={j.id} onPress={() => setActive(i)} hitSlop={6}>
             <View
@@ -291,7 +296,7 @@ export default function HomeScreen() {
         <CoverPicker onPick={createWithCover} onClose={() => setPickingCover(false)} />
       )}
 
-      {showTour && <Tour steps={homeTour(tourRefs)} onDone={dismissTour} />}
+      {showTour && <Tour steps={homeTour(tourRefs, insets)} onDone={dismissTour} />}
     </Screen>
   );
 }
