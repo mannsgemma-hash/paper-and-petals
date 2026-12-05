@@ -60,6 +60,8 @@ export interface ShopItem {
   /** Real artwork — local require() number or Sanity URL { uri: string }. */
   flowerAsset?: number | { uri: string };
   desc: string;
+  /** Search words ("flower", "modern", "ribbon") from Sanity. */
+  tags?: string[];
   /** In the free tier: standalone-free OR a member of a free collection. */
   free: boolean;
   /** Ids of every collection that contains this item (may be empty). */
@@ -77,6 +79,8 @@ export interface CollectionItemRef {
   flowerAsset?: number | { uri: string };
   /** High-res print PNG URL — present for live Sanity items, used by outright owners. */
   printUrl?: string;
+  /** Search words from Sanity — lets a collection be found by what's in it. */
+  tags?: string[];
 }
 
 /** A bundle — the only thing the shop sells. */
@@ -93,6 +97,8 @@ export interface Collection {
   productId?: string;
   free: boolean;
   isNew: boolean;
+  /** ISO date it appeared in the shop (Sanity publishAt, else creation). */
+  releasedAt?: string;
   /** Derived from `items.length` — never stored manually. */
   pieceCount: number;
   items: CollectionItemRef[];

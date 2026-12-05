@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../src/components/Screen';
 import { theme } from '../../src/theme/theme';
 import { useAppStore } from '../../src/store/app';
@@ -29,6 +30,7 @@ import { screen, track } from '../../src/lib/analytics';
 import { purchaseCollection } from '../../src/lib/revenuecat';
 import { downloadCollectionZip } from '../../src/lib/downloads';
 import { thumbSource, PREVIEW_PX } from '../../src/lib/images';
+import { matchesWords, searchWords } from '../../src/lib/search';
 
 // SCR-06 Shop. Collection-first (bundles only): a grid of collection cards is the
 // primary browse, with a free-items area below filtered by the category chips.
@@ -44,6 +46,17 @@ type CollectionStatus = 'free' | 'owned' | 'studio' | 'buy';
 // plain ScrollView, which mounts every card it is given — so the list is paged
 // rather than rendered whole.
 const FREE_PAGE = 24;
+
+/** Pop-ups may turn with the phone (RN's Modal defaults to portrait only on iPhone). */
+const ORIENTATIONS: ('portrait' | 'landscape')[] = ['portrait', 'landscape'];
+
+/** Collections released within this long count as "New this week". */
+const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+const isRecent = (c: Collection, now: number): boolean => {
+  const t = c.releasedAt ? Date.parse(c.releasedAt) : NaN;
+  return Number.isFinite(t) && t <= now && now - t < NEW_WINDOW_MS;
+};
 
 /** Never let a malformed price take the screen down — show it or show nothing. */
 const money = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(2) : '—');
@@ -81,24 +94,52 @@ export default function ShopScreen() {
       .catch((e) => console.warn('Shop catalogue load failed', e));
   }, []);
 
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const columns = width >= 900 ? 4 : width >= 640 ? 3 : 2;
   const colColumns = width >= 900 ? 3 : 2;
   const narrowDetail = width < 680;
+  // Any phone, either way up: the detail goes full screen.
+  const compactDetail = width < 680 || height < 500;
+  // Same width as a grid card, so the row reads as part of the shop.
+  const newCardW = (Math.min(width, 920) - 48) / colColumns;
 
   const statusFor = (c: Collection): CollectionStatus =>
     c.free ? 'free' : ownedCollections[c.id] ? 'owned' : hasStudio ? 'studio' : 'buy';
 
   const q = query.trim().toLowerCase();
+  const words = useMemo(() => searchWords(query), [query]);
 
   // Changing the filter starts the paging over, so you never land mid-list.
   useEffect(() => {
     setFreeShown(FREE_PAGE);
   }, [category, q]);
 
+  // Worked out when shown rather than stored, so a saved catalogue never keeps
+  // calling something new. Newest first.
+  const withNew = useMemo(() => {
+    const now = Date.now();
+    return collections.map((c) => ({ ...c, isNew: isRecent(c, now) }));
+  }, [collections]);
+
+  const newThisWeek = useMemo(
+    () =>
+      withNew
+        .filter((c) => c.isNew)
+        .sort((a, b) => Date.parse(b.releasedAt ?? '') - Date.parse(a.releasedAt ?? '')),
+    [withNew],
+  );
+
   const visibleCollections = useMemo(
-    () => collections.filter((c) => !q || String(c.name ?? '').toLowerCase().includes(q)),
-    [collections, q],
+    // A collection matches on its own name or on any piece inside it — so
+    // "ribbon" finds every collection with a ribbon in it.
+    () =>
+      withNew.filter(
+        (c) =>
+          !q ||
+          matchesWords(words, [c.name]) ||
+          (c.items ?? []).some((it) => it && matchesWords(words, [it.name, ...(it.tags ?? [])])),
+      ),
+    [withNew, q, words],
   );
 
   const freeItems = useMemo(
@@ -107,9 +148,9 @@ export default function ShopScreen() {
         (it) =>
           it.free &&
           (category === 'all' || it.category === category) &&
-          (!q || String(it.name ?? '').toLowerCase().includes(q)),
+          (!q || matchesWords(words, [it.name, it.category, ...(it.tags ?? [])])),
       ),
-    [shopItems, category, q],
+    [shopItems, category, q, words],
   );
 
   // Resolve a collection's member refs to full ShopItems for the delivery ritual.
@@ -215,6 +256,34 @@ export default function ShopScreen() {
           )}
         </View>
 
+        {/* ── New this week ───────────────────────────────────────────── */}
+        {!q && newThisWeek.length > 0 && (
+          <>
+            <View style={[styles.sectionRow, { marginTop: 26 }]}>
+              <Text style={styles.sectionTitle}>New this week</Text>
+              <Text style={styles.sectionCount}>
+                {newThisWeek.length} {newThisWeek.length === 1 ? 'COLLECTION' : 'COLLECTIONS'}
+              </Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.newRow}
+              contentContainerStyle={styles.newRowInner}
+            >
+              {newThisWeek.map((c) => (
+                <View key={c.id} style={{ width: newCardW, padding: 7 }}>
+                  <CollectionCard
+                    collection={c}
+                    status={statusFor(c)}
+                    onOpen={() => setOpenCollection(c)}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          </>
+        )}
+
         {/* ── Collections ─────────────────────────────────────────────── */}
         <View style={[styles.sectionRow, { marginTop: 26 }]}>
           <Text style={styles.sectionTitle}>Collections</Text>
@@ -293,6 +362,7 @@ export default function ShopScreen() {
         status={openCollection ? statusFor(openCollection) : 'buy'}
         purchasing={purchasing}
         narrow={narrowDetail}
+        compact={compactDetail}
         onClose={() => setOpenCollection(null)}
         onBuy={handleBuy}
         onUnlockStudio={() => {
@@ -566,6 +636,7 @@ function CollectionDetail({
   status,
   purchasing,
   narrow,
+  compact,
   onClose,
   onBuy,
   onUnlockStudio,
@@ -574,10 +645,13 @@ function CollectionDetail({
   status: CollectionStatus;
   purchasing: boolean;
   narrow: boolean;
+  /** Phone: full screen, details on top, artwork scrolling beneath. */
+  compact: boolean;
   onClose: () => void;
   onBuy: (c: Collection) => void;
   onUnlockStudio: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   // Member breakdown by category, e.g. "5 papers · 2 stickers".
   const pages = useMemo(() => (collection ? printPages(collection) : []), [collection]);
 
@@ -593,70 +667,144 @@ function CollectionDetail({
     }));
   }, [collection]);
 
+  if (!collection) {
+    return <Modal visible={false} transparent supportedOrientations={ORIENTATIONS} />;
+  }
+
+  // Buy / Owned / Studio / Free — the same in both layouts.
+  const cta = (
+    <>
+    {status === 'buy' ? (
+      <View style={styles.colCta}>
+        <Pressable
+          style={[styles.buyGreen, purchasing && { opacity: 0.6 }]}
+          onPress={() => onBuy(collection)}
+          disabled={purchasing}
+        >
+          <Text style={styles.buyGreenText}>{purchasing ? 'Adding…' : 'Buy'}</Text>
+        </Pressable>
+        <Text style={styles.colPrice}>${money(collection.price)}</Text>
+        <Pressable onPress={onUnlockStudio} hitSlop={6}>
+          <Text style={styles.orStudio}>or unlock all with Studio</Text>
+        </Pressable>
+      </View>
+    ) : status === 'owned' ? (
+      <View style={styles.colCta}>
+        <View style={styles.ownedTag}>
+          <Feather name="check" size={13} color={theme.palette.forest} />
+          <Text style={styles.ownedText}>OWNED</Text>
+        </View>
+        <CollectionDownloadButton collection={collection} />
+      </View>
+    ) : status === 'studio' ? (
+      <View style={styles.colCta}>
+        <View style={styles.studioTag}>
+          <Feather name="package" size={12} color={theme.palette.forest} />
+          <Text style={styles.studioTagText}>INCLUDED WITH STUDIO</Text>
+        </View>
+        {/* Upsell for subscribers: owning outright adds keep-forever +
+            print download — a perk Studio alone doesn't include. */}
+        <Pressable
+          style={[styles.ownForPrint, purchasing && { opacity: 0.6 }]}
+          onPress={() => onBuy(collection)}
+          disabled={purchasing}
+        >
+          <Feather name="download" size={13} color={theme.palette.forest} />
+          <Text style={styles.ownForPrintText}>
+            {purchasing ? 'Adding…' : `Own it to download & print · $${money(collection.price)}`}
+          </Text>
+        </Pressable>
+        <Text style={styles.ownForPrintNote}>
+          Yours forever — even if Studio ends — with the high-res art to print.
+        </Text>
+      </View>
+    ) : (
+      <View style={styles.freeTag}>
+        <Text style={styles.freeText}>FREE</Text>
+      </View>
+    )}
+
+    </>
+  );
+
+  // The artwork itself: what someone is actually buying.
+  const gallery = (
+    <>
+    {pages.length > 0 ? (
+      <View style={[styles.pageWrap, compact && styles.pageWrapCompact]}>
+        {pages.map((p) => (
+          <View key={p.url} style={[styles.pageSheet, compact && styles.pageSheetCompact]}>
+            <Image
+              source={thumbSource({ uri: p.url }, PREVIEW_PX)}
+              style={styles.pageImg}
+              resizeMode="contain"
+            />
+          </View>
+        ))}
+      </View>
+    ) : (
+      // Older art with no print asset — show the pieces as before.
+      <View style={styles.galleryWrap}>
+        {(collection.items ?? []).filter(Boolean).map((m) => (
+          <View key={m.id} style={[styles.galleryCell, compact && styles.galleryCellCompact]}>
+            <GalleryArt item={m} />
+          </View>
+        ))}
+      </View>
+    )}
+    </>
+  );
+
   return (
-    <Modal visible={!!collection} transparent animationType="fade" onRequestClose={onClose}>
-      {/* Tap-to-close scrim BEHIND the card, not wrapped around it: a Pressable
-          card took the touches the page gallery's ScrollView needed. */}
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+      // RN's Modal is portrait-only on iPhone unless told otherwise, which
+      // turned the phone upright whenever a collection was opened.
+      supportedOrientations={ORIENTATIONS}
+    >
+      {compact ? (
+        // Phone: one full-screen scroll — the details first, then every piece.
+        <View style={styles.detailPhone}>
+          <ScrollView contentContainerStyle={[styles.detailPhoneInner, { paddingLeft: insets.left + 20, paddingRight: insets.right + 20, paddingBottom: insets.bottom + 20 }]}>
+            <View style={styles.detailPhoneHead}>
+              <View style={styles.colThumb}>
+                <CollectionArt collection={collection} />
+              </View>
+              <View style={styles.detailPhoneText}>
+                <Text style={styles.colName}>{collection.name}</Text>
+                <View style={styles.colStatRow}>
+                  <Feather name="layers" size={13} color={theme.color.fg3} />
+                  <Text style={styles.colStat}>
+                    {collection.pieceCount} pieces
+                    {breakdown.length > 0 ? ` · ${breakdown.map((b) => `${b.count} ${b.label}`).join(' · ')}` : ''}
+                  </Text>
+                </View>
+                {!!collection.whatYouGet && <Text style={styles.detailDesc}>{collection.whatYouGet}</Text>}
+              </View>
+              <View style={styles.detailPhoneCta}>{cta}</View>
+            </View>
+            {gallery}
+          </ScrollView>
+          <Pressable style={[styles.closeBtn, { top: insets.top + 12, right: insets.right + 12 }]} onPress={onClose} hitSlop={8} accessibilityLabel="Close">
+            <Feather name="x" size={18} color={theme.color.fg2} />
+          </Pressable>
+        </View>
+      ) : (
+      /* Tap-to-close scrim BEHIND the card, not wrapped around it: a Pressable
+          card took the touches the page gallery's ScrollView needed. */
       <View style={styles.scrim}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[styles.detailLg, narrow && styles.detailLgNarrow]}>
-          {collection && (
-            <>
               {/* Left info panel */}
               <View style={[styles.colInfo, narrow && styles.colInfoNarrow]}>
                 <View style={styles.colThumb}>
                   <CollectionArt collection={collection} />
                 </View>
 
-                {status === 'buy' ? (
-                  <View style={styles.colCta}>
-                    <Pressable
-                      style={[styles.buyGreen, purchasing && { opacity: 0.6 }]}
-                      onPress={() => onBuy(collection)}
-                      disabled={purchasing}
-                    >
-                      <Text style={styles.buyGreenText}>{purchasing ? 'Adding…' : 'Buy'}</Text>
-                    </Pressable>
-                    <Text style={styles.colPrice}>${money(collection.price)}</Text>
-                    <Pressable onPress={onUnlockStudio} hitSlop={6}>
-                      <Text style={styles.orStudio}>or unlock all with Studio</Text>
-                    </Pressable>
-                  </View>
-                ) : status === 'owned' ? (
-                  <View style={styles.colCta}>
-                    <View style={styles.ownedTag}>
-                      <Feather name="check" size={13} color={theme.palette.forest} />
-                      <Text style={styles.ownedText}>OWNED</Text>
-                    </View>
-                    <CollectionDownloadButton collection={collection} />
-                  </View>
-                ) : status === 'studio' ? (
-                  <View style={styles.colCta}>
-                    <View style={styles.studioTag}>
-                      <Feather name="package" size={12} color={theme.palette.forest} />
-                      <Text style={styles.studioTagText}>INCLUDED WITH STUDIO</Text>
-                    </View>
-                    {/* Upsell for subscribers: owning outright adds keep-forever +
-                        print download — a perk Studio alone doesn't include. */}
-                    <Pressable
-                      style={[styles.ownForPrint, purchasing && { opacity: 0.6 }]}
-                      onPress={() => onBuy(collection)}
-                      disabled={purchasing}
-                    >
-                      <Feather name="download" size={13} color={theme.palette.forest} />
-                      <Text style={styles.ownForPrintText}>
-                        {purchasing ? 'Adding…' : `Own it to download & print · $${money(collection.price)}`}
-                      </Text>
-                    </Pressable>
-                    <Text style={styles.ownForPrintNote}>
-                      Yours forever — even if Studio ends — with the high-res art to print.
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={styles.freeTag}>
-                    <Text style={styles.freeText}>FREE</Text>
-                  </View>
-                )}
+                {cta}
 
                 <Text style={styles.colName}>{collection.name}</Text>
                 <View style={styles.colStatRow}>
@@ -686,37 +834,15 @@ function CollectionDetail({
                 <View style={styles.colHero}>
                   <CollectionArt collection={collection} large />
                 </View>
-                {pages.length > 0 ? (
-                  <View style={styles.pageWrap}>
-                    {pages.map((p) => (
-                      <View key={p.url} style={styles.pageSheet}>
-                        <Image
-                          source={thumbSource({ uri: p.url }, PREVIEW_PX)}
-                          style={styles.pageImg}
-                          resizeMode="contain"
-                        />
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  // Older art with no print asset — show the pieces as before.
-                  <View style={styles.galleryWrap}>
-                    {(collection.items ?? []).filter(Boolean).map((m) => (
-                      <View key={m.id} style={styles.galleryCell}>
-                        <GalleryArt item={m} />
-                      </View>
-                    ))}
-                  </View>
-                )}
+                {gallery}
               </ScrollView>
 
               <Pressable style={styles.closeBtn} onPress={onClose} hitSlop={8}>
                 <Feather name="x" size={18} color={theme.color.fg2} />
               </Pressable>
-            </>
-          )}
         </View>
       </View>
+      )}
     </Modal>
   );
 }
@@ -724,7 +850,7 @@ function CollectionDetail({
 function FreeItemDetail({ item, onClose }: { item: ShopItem | null; onClose: () => void }) {
   const categoryLabel = item ? SHOP_CATEGORIES.find((c) => c.id === item.category)?.label : '';
   return (
-    <Modal visible={!!item} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={!!item} transparent animationType="fade" onRequestClose={onClose} supportedOrientations={ORIENTATIONS}>
       <Pressable style={styles.scrim} onPress={onClose}>
         <Pressable style={styles.detail} onPress={() => {}}>
           {item && (
@@ -902,6 +1028,9 @@ const styles = StyleSheet.create({
     color: theme.color.fg3,
   },
   grid: { flexDirection: 'row', flexWrap: 'wrap', margin: -7 },
+  // Bleeds to the screen edge so the next card peeks in, inviting a swipe.
+  newRow: { marginHorizontal: -24 },
+  newRowInner: { paddingHorizontal: 17 },
 
   // Card
   card: {
@@ -1122,6 +1251,24 @@ const styles = StyleSheet.create({
     ...theme.shadow.lift,
   },
   detailLgNarrow: { flexDirection: 'column' },
+  // Phone collection detail — full screen, one scroll
+  detailPhone: { flex: 1, backgroundColor: theme.color.surface },
+  detailPhoneInner: { paddingTop: 20, gap: 18 },
+  detailPhoneHead: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    gap: 16,
+    paddingRight: 36,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.palette.hairlineSoft,
+  },
+  detailPhoneText: { flex: 1, minWidth: 220, gap: 6 },
+  detailPhoneCta: { minWidth: 150 },
+  pageWrapCompact: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 0, rowGap: 12 },
+  pageSheetCompact: { width: '32%' },
+  galleryCellCompact: { width: '20%' },
   colInfo: {
     width: '38%',
     padding: 22,

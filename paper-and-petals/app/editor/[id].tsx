@@ -5,6 +5,7 @@ import {
   PanResponder,
   PixelRatio,
   Platform,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -56,6 +57,7 @@ import type { Upload } from '../../src/lib/uploads';
 import { persistUploadFile, deleteUploadFile } from '../../src/lib/uploadFiles';
 import { JOURNAL_TEMPLATES, type JournalTemplate } from '../../src/data/templates';
 import { canvasSource, drawerThumbSource, thumbSource } from '../../src/lib/images';
+import { matchesWords, searchWords } from '../../src/lib/search';
 import { resolveUploadSource } from '../../src/lib/uploadFiles';
 import { fetchCatalogue } from '../../src/services/content';
 import { loadLocalSpreads, saveLocalSpreads } from '../../src/lib/spreads';
@@ -64,6 +66,8 @@ import { onJournalClosed } from '../../src/lib/engagement';
 import { Tour, type TourStep } from '../../src/components/Tour';
 import { screen, track } from '../../src/lib/analytics';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SOUNDSCAPES, type SoundscapeId } from '../../src/lib/soundscapes';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -73,6 +77,12 @@ const SPREAD_W = 720;
 const SPREAD_H = 500;
 const MIN_VIS = 30;
 const PAGE_W = SPREAD_W / 2;
+/** Phone layout: room kept clear on each side for the floating buttons. */
+const PHONE_RAIL = 72;
+/** Phone layout: breathing room above and below the spread. */
+const PHONE_GAP = 6;
+/** Padding round the spread in the canvas (canvasScrollHContent) on iPad. */
+const CANVAS_PAD = 24;
 const DEFAULT_ITEM_SIZE = 120;
 const MIN_ITEM_SIZE = 60;
 // No practical upper bound: items may be sized larger than a page, in which
@@ -123,7 +133,8 @@ type TourRefs = {
  * First-run editor tour. Each ring is measured around the real controls
  * (see Tour), so it stays on them on any iPad, in either orientation.
  */
-const editorTour = (r: TourRefs): TourStep[] => [
+const editorTour = (r: TourRefs, phone = false): TourStep[] => {
+  const steps: TourStep[] = [
   {
     icon: 'plus',
     title: 'Your collection',
@@ -134,14 +145,16 @@ const editorTour = (r: TourRefs): TourStep[] => [
   {
     icon: 'edit-3',
     title: 'Craft tools',
-    body: 'Add text, your own photos, freehand doodles, cosy soundscapes and shapes.',
+    body: 'Add text, your own photos, freehand doodles and shapes.',
     targets: [r.firstTool, r.lastTool],
     card: { top: 200, right: 88 },
   },
   {
     icon: 'book-open',
     title: 'Pages',
-    body: 'Your journal has many spreads — tap a page here to flip to it, and add more with the +.',
+    body: phone
+      ? 'Your journal has many spreads — tap the page number to jump to any page or add a new one, and use the arrows to turn.'
+      : 'Your journal has many spreads — tap a page here to flip to it, and add more with the +.',
     targets: [r.strip],
     card: { top: 140, left: 84 },
   },
@@ -154,8 +167,9 @@ const editorTour = (r: TourRefs): TourStep[] => [
   },
   {
     icon: 'rotate-ccw',
-    title: 'Undo, copy & share',
-    body: 'Undo and redo any change, copy and paste pieces, zoom, see your layers, and share or save a picture of your finished spread.',
+    title: phone ? 'The ••• menu' : 'Sounds, undo & share',
+    body: (phone ? 'The ♪ button plays a cosy soundscape while you work. Everything else lives under •••: rename the journal, undo and redo any change,' : 'Play a cosy soundscape while you work, undo and redo any change,')
+      + ' copy and paste pieces, zoom, see your layers, and share or save a picture of your finished spread.',
     targets: [r.topRight],
     card: { top: 70, right: 20 },
   },
@@ -172,6 +186,9 @@ const editorTour = (r: TourRefs): TourStep[] => [
     card: { top: '30%', left: '50%', width: 340, marginLeft: -170 },
   },
 ];
+  // On a phone the name lives in the ••• menu, so its own step is dropped.
+  return phone ? steps.filter((st) => st.targets?.[0] !== r.name) : steps;
+};
 
 /** Soft paper lift behind items when their shadow toggle is on. */
 const ITEM_SHADOW = {
@@ -1087,22 +1104,34 @@ function PlacedItemView({
   // copy, snapping the art back to where it first appeared while its controls
   // stayed put. Giving React the current geometry every render means a commit
   // can only ever restate where the piece really is.
+  // Position is a TRANSFORM, not left/top. Layout props driven by Reanimated
+  // can be overwritten by any React re-render that lands mid-drag or just
+  // after it (the new architecture commits React's own values over the
+  // animated ones), which showed as pieces jumping back and forth or vanishing.
+  // Transforms are applied straight to the native view, so a re-render can't
+  // snap them back. The view sits at 0,0 and is translated to its place; a
+  // transform rotates about the view's centre, exactly as before.
   const baseGeom = {
     position: 'absolute' as const,
-    left: item.x - item.w / 2,
-    top: item.y - item.h / 2,
+    left: 0,
+    top: 0,
     width: item.w,
     height: item.h,
-    transform: [{ rotate: `${item.rotate}deg` }],
+    transform: [
+      { translateX: item.x - item.w / 2 },
+      { translateY: item.y - item.h / 2 },
+      { rotate: `${item.rotate}deg` },
+    ],
   };
 
   const animStyle = useAnimatedStyle(() => ({
-    position: 'absolute' as const,
-    left: tx.value - itemW.value / 2,
-    top: ty.value - itemH.value / 2,
     width: itemW.value,
     height: itemH.value,
-    transform: [{ rotate: `${rot.value}deg` }],
+    transform: [
+      { translateX: tx.value - itemW.value / 2 },
+      { translateY: ty.value - itemH.value / 2 },
+      { rotate: `${rot.value}deg` },
+    ],
     // Plain depth. The selected item used to be lifted half a layer so its own
     // frame and handles would clear whatever sat beneath it — the controls are
     // a separate sibling layer now (see overlayStyle), so the art can simply
@@ -1119,12 +1148,13 @@ function PlacedItemView({
    * every item, while the art itself keeps its real depth.
    */
   const overlayStyle = useAnimatedStyle(() => ({
-    position: 'absolute' as const,
-    left: tx.value - itemW.value / 2,
-    top: ty.value - itemH.value / 2,
     width: itemW.value,
     height: itemH.value,
-    transform: [{ rotate: `${rot.value}deg` }],
+    transform: [
+      { translateX: tx.value - itemW.value / 2 },
+      { translateY: ty.value - itemH.value / 2 },
+      { rotate: `${rot.value}deg` },
+    ],
     zIndex: SELECTION_Z,
   }));
 
@@ -1703,8 +1733,9 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
 
   const q = query.trim().toLowerCase();
   // Search spans the whole owned collection; otherwise show the active category.
+  const words = searchWords(q);
   const allVisibleItems = q
-    ? allOwned.filter((item) => item.name.toLowerCase().includes(q))
+    ? allOwned.filter((item) => matchesWords(words, [item.name, item.category, ...(item.tags ?? [])]))
     : (itemsByCategory[drawerCat] ?? []).filter(
         (item) => item.category !== 'collections' && isOwned(item),
       );
@@ -2209,27 +2240,26 @@ type TextPatch = Partial<
 /** Lettering size steps offered by the text tool (multiplier on box-based size). */
 
 interface TextEditorModalProps {
+  /** Phone: fill the editor, words on the left and styling on the right. */
+  full?: boolean;
   item: PlacedItem;
   onChange: (patch: TextPatch) => void;
   onClose: () => void;
 }
 
-function TextEditorModal({ item, onChange, onClose }: TextEditorModalProps) {
+function TextEditorModal({ item, onChange, onClose, full }: TextEditorModalProps) {
   const [text, setText] = useState(item.text ?? '');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const insets = useSafeAreaInsets();
   const fontKey = item.fontKey ?? JOURNAL_FONTS[0].key;
   const color = item.color ?? theme.palette.charcoal;
   const align = item.align ?? 'center';
 
-  return (
-    <View style={styles.textModalScrim}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      <View style={styles.textModalCard}>
-        <Text style={styles.textModalTitle}>Write something</Text>
-
+  const input = (
         <TextInput
           style={[
             styles.textModalInput,
+            full && styles.textFullInput,
             {
               fontFamily: familyForFontKey(fontKey),
               color,
@@ -2249,7 +2279,10 @@ function TextEditorModal({ item, onChange, onClose }: TextEditorModalProps) {
           multiline
           autoFocus
         />
+  );
 
+  const controls = (
+    <>
         {/* Style + alignment + size — one compact row of controls */}
         <View style={styles.textCtrlRow}>
           {/* Bold / italic / underline removed — the journalling faces carry
@@ -2333,10 +2366,49 @@ function TextEditorModal({ item, onChange, onClose }: TextEditorModalProps) {
           </Pressable>
         </View>
 
-        <View style={styles.textModalActions}>
-          <Button title="Done" onPress={onClose} />
+    </>
+  );
+
+  return (
+    <View style={styles.textModalScrim}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      {full ? (
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[
+            styles.textFullCard,
+            {
+              paddingLeft: insets.left + 24,
+              paddingRight: insets.right + 24,
+              paddingTop: insets.top + 14,
+              paddingBottom: insets.bottom + 14,
+            },
+          ]}
+        >
+          <View style={styles.templateHeader}>
+            <Text style={styles.textModalTitle}>Write something</Text>
+            <Pressable style={styles.fullDone} onPress={onClose} hitSlop={8} accessibilityLabel="Done">
+              <Text style={styles.fullDoneText}>Done</Text>
+              <Feather name="x" size={18} color={theme.palette.cream} />
+            </Pressable>
+          </View>
+          <View style={styles.textFullBody}>
+            <View style={{ flex: 1 }}>{input}</View>
+            <ScrollView style={styles.textFullSide} contentContainerStyle={{ gap: 10 }} keyboardShouldPersistTaps="handled">
+              {controls}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      ) : (
+        <View style={styles.textModalCard}>
+          <Text style={styles.textModalTitle}>Write something</Text>
+          {input}
+          {controls}
+          <View style={styles.textModalActions}>
+            <Button title="Done" onPress={onClose} />
+          </View>
         </View>
-      </View>
+      )}
 
       <ColorPickerModal
         visible={pickerOpen}
@@ -2617,7 +2689,18 @@ export default function EditorScreen() {
     name: useRef<View>(null),
     topRight: useRef<View>(null),
   };
+  // On iPhone a spread is far too small upright, so the editor turns the phone
+  // sideways and lets go again on the way out. iPad keeps every orientation.
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || Platform.isPad) return;
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+    return () => {
+      ScreenOrientation.unlockAsync().catch(() => {});
+    };
+  }, []);
   const [showSoundPanel, setShowSoundPanel] = useState(false);
+  /** A soundscape is playing — the top-bar button stays lit while it does. */
+  const [soundPlaying, setSoundPlaying] = useState(false);
   const [penColor, setPenColor] = useState<string>(theme.palette.charcoal);
   const [penColorPickerOpen, setPenColorPickerOpen] = useState(false);
   const [penWidth, setPenWidth] = useState(4);
@@ -2651,7 +2734,32 @@ export default function EditorScreen() {
   // ── Layout ────────────────────────────────────────────────────────────────
   const canvasW = screenW - 80;
   const canvasH = screenH - 64;
-  const baseScale = Math.min(canvasW / SPREAD_W, canvasH / SPREAD_H) * 0.9;
+  // A phone on its side (short screen): no top bar or page strip — everything
+  // folds into floating buttons and the spread takes the whole height. It is
+  // sized from the measured canvas, which already excludes the notch/home bar.
+  const phoneLayout = screenH < 500;
+  const [areaBox, setAreaBox] = useState<{ w: number; h: number } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pagePickerOpen, setPagePickerOpen] = useState(false);
+  // iPad is sized from the measured canvas too. It used to be sized from the
+  // whole screen less a guess for the chrome, which in landscape on most iPads
+  // made the spread taller than the area it scrolls in (by 10-20pt), so the
+  // canvas scroll view had something to scroll and the page could shift under
+  // a drag. CANVAS_PAD matches canvasScrollHContent's padding.
+  const baseScale = areaBox
+    ? phoneLayout
+      ? Math.max(
+          0.2,
+          Math.min((areaBox.w - PHONE_RAIL * 2) / SPREAD_W, (areaBox.h - PHONE_GAP * 2) / SPREAD_H),
+        )
+      : Math.max(
+          0.2,
+          Math.min(
+            (areaBox.w - CANVAS_PAD * 2) / SPREAD_W,
+            (areaBox.h - CANVAS_PAD * 2) / SPREAD_H,
+          ) * 0.96,
+        )
+    : Math.min(canvasW / SPREAD_W, canvasH / SPREAD_H) * 0.9;
   const spreadScale = baseScale * zoom;
 
   // ── Page flip animation ───────────────────────────────────────────────────
@@ -2664,12 +2772,29 @@ export default function EditorScreen() {
     transform: [{ translateX: drawerX.value }],
   }));
 
+  // Where the closed drawer waits: just off the right edge. On a phone the
+  // drawer is the full width, so that is the screen width.
+  const drawerOff = phoneLayout ? screenW + 40 : 420;
+  const insets = useSafeAreaInsets();
+  /** Full-screen phone panels: keep their contents clear of the notch and home bar. */
+  const safePad = {
+    paddingLeft: insets.left + 24,
+    paddingRight: insets.right + 24,
+    paddingTop: insets.top + 14,
+    paddingBottom: insets.bottom + 14,
+  };
+  useEffect(() => {
+    // The editor turns the phone sideways after opening, so the width changes
+    // under a closed drawer — keep it out of sight.
+    if (!drawerOpen) drawerX.value = drawerOff;
+  }, [drawerOff]);
+
   const toggleDrawer = (open: boolean) => {
     // Picking up any other tool puts the pen down, so nobody has to find the
     // pen button again to get out of drawing mode.
     if (open) setPenMode(false);
     setDrawerOpen(open);
-    drawerX.value = withTiming(open ? 0 : 420, { duration: 320, easing: Easing.bezier(0.32, 0.72, 0.32, 1) });
+    drawerX.value = withTiming(open ? 0 : drawerOff, { duration: 320, easing: Easing.bezier(0.32, 0.72, 0.32, 1) });
   };
 
   // ── Load + save ─────────────────────────────────────────────────────────────
@@ -3415,6 +3540,10 @@ export default function EditorScreen() {
   // real content size; the spread is laid out at full size and scaled in place
   // around its center, which exactly fills this box.
   const containerW = SPREAD_W * spreadScale;
+  // Opening sounds or layers from the phone menu tucks the menu away again.
+  useEffect(() => {
+    if (showSoundPanel || layerPanelOpen) setMenuOpen(false);
+  }, [showSoundPanel, layerPanelOpen]);
   const containerH = SPREAD_H * spreadScale;
 
   // Toolbar position in (unscaled) container coords, from item spread coords.
@@ -3459,34 +3588,27 @@ export default function EditorScreen() {
       : 'left'
     : 'right';
 
-  return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <Screen texture={false} style={styles.root}>
-        {/* ── Top bar ─────────────────────────────────────────────────── */}
-        <View style={styles.topbar}>
-          <Pressable style={styles.iconBtn} onPress={() => router.back()}>
-            <Feather name="arrow-left" size={20} color={theme.color.fg1} />
-          </Pressable>
-
-          {editingName ? (
-            <TextInput
-              style={styles.nameInput}
-              value={journalName}
-              onChangeText={setJournalName}
-              onBlur={commitName}
-              onSubmitEditing={commitName}
-              autoFocus
-            />
-          ) : (
-            <Pressable ref={tourRefs.name} style={styles.nameWrap} onPress={() => setEditingName(true)}>
-              <Text style={styles.name} numberOfLines={1}>
-                {journal?.name ?? journalName}
+  // The top bar's buttons — in the bar on iPad, in the ••• menu on a phone.
+  const topControls = (
+    <>
+            {/* Soundscapes — in the top bar, with a label, so it isn't
+                forgotten among the side tools. Lit while a sound plays. */}
+{!phoneLayout && (
+            <Pressable
+              style={[styles.layersBtn, styles.soundBtn, (showSoundPanel || soundPlaying) && styles.soundBtnActive]}
+              onPress={() => setShowSoundPanel((v) => !v)}
+              accessibilityLabel="Soundscapes"
+            >
+              <Feather
+                name="music"
+                size={16}
+                color={showSoundPanel || soundPlaying ? theme.palette.cream : theme.palette.forest}
+              />
+              <Text style={[styles.layersText, (showSoundPanel || soundPlaying) && styles.soundTextActive]}>
+                Sounds
               </Text>
-              <Feather name="edit-2" size={14} color={theme.color.fg3} />
             </Pressable>
-          )}
-
-          <View ref={tourRefs.topRight} style={styles.topRight}>
+            )}
             {/* Undo */}
             <Pressable
               style={[styles.iconBtn, !canUndo && styles.dimmed]}
@@ -3555,11 +3677,46 @@ export default function EditorScreen() {
             >
               <Feather name="share" size={18} color={theme.color.fg1} />
             </Pressable>
+    </>
+  );
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <Screen texture={false} style={styles.root}>
+        {/* ── Top bar (tablet) ────────────────────────────────────────── */}
+        {!phoneLayout && (
+        <View style={styles.topbar}>
+          <Pressable style={styles.iconBtn} onPress={() => router.back()}>
+            <Feather name="arrow-left" size={20} color={theme.color.fg1} />
+          </Pressable>
+
+          {editingName ? (
+            <TextInput
+              style={styles.nameInput}
+              value={journalName}
+              onChangeText={setJournalName}
+              onBlur={commitName}
+              onSubmitEditing={commitName}
+              autoFocus
+            />
+          ) : (
+            <Pressable ref={tourRefs.name} style={styles.nameWrap} onPress={() => setEditingName(true)}>
+              <Text style={styles.name} numberOfLines={1}>
+                {journal?.name ?? journalName}
+              </Text>
+              <Feather name="edit-2" size={14} color={theme.color.fg3} />
+            </Pressable>
+          )}
+
+          <View ref={tourRefs.topRight} style={styles.topRight}>
+            {topControls}
           </View>
         </View>
+        )}
 
         <View style={styles.body}>
           {/* ── Page strip ───────────────────────────────────────────── */}
+          {!phoneLayout && (
           <View ref={tourRefs.strip} style={styles.strip}>
             <ScrollView contentContainerStyle={styles.stripScroll}>
               {pages.map((_, i) => {
@@ -3593,9 +3750,16 @@ export default function EditorScreen() {
               </Pressable>
             </ScrollView>
           </View>
+          )}
 
           {/* ── Canvas ───────────────────────────────────────────────── */}
-          <View style={styles.canvasArea}>
+          <View
+            style={styles.canvasArea}
+            onLayout={(e) => {
+              const { width: w, height: h } = e.nativeEvent.layout;
+              setAreaBox((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }));
+            }}
+          >
             {/* Nested ScrollViews: vertical outer + horizontal inner, so the
                 zoomed spread can be scrolled with wheel/scrollbars on web and
                 never paints over the page strip, top bar, or toolbar (the
@@ -3610,7 +3774,7 @@ export default function EditorScreen() {
             >
               <ScrollView
                 horizontal
-                contentContainerStyle={styles.canvasScrollHContent}
+                contentContainerStyle={[styles.canvasScrollHContent, phoneLayout && { padding: 0 }]}
                 scrollEnabled={zoom > 1 && !selectedId}
               >
                 <View style={[styles.spreadContainer, { width: containerW, height: containerH }]}>
@@ -3726,17 +3890,120 @@ export default function EditorScreen() {
 
             {/* Page nav affordances */}
             <Pressable
-              style={[styles.pageNav, { left: 8 }, activePage <= 1 && styles.hidden]}
+              style={[styles.pageNav, phoneLayout ? styles.pageNavPhoneLeft : { left: 8 }, activePage <= 1 && styles.hidden]}
               onPress={() => goToPage(activePage - 1)}
             >
               <Feather name="chevron-left" size={24} color={theme.color.fg2} />
             </Pressable>
             <Pressable
-              style={[styles.pageNav, { right: 80 }, activePage >= pages.length && styles.hidden]}
+              style={[styles.pageNav, phoneLayout ? styles.pageNavPhoneRight : { right: 80 }, activePage >= pages.length && styles.hidden]}
               onPress={() => goToPage(activePage + 1)}
             >
               <Feather name="chevron-right" size={24} color={theme.color.fg2} />
             </Pressable>
+
+            {/* ── Phone: floating back / ••• and the page button ─────── */}
+            {phoneLayout && (
+              <>
+                <View style={styles.phoneRail}>
+                  <Pressable style={styles.phoneBtn} onPress={() => router.back()} accessibilityLabel="Back">
+                    <Feather name="arrow-left" size={19} color={theme.color.fg1} />
+                  </Pressable>
+                  <Pressable
+                    ref={tourRefs.topRight}
+                    style={[styles.phoneBtn, menuOpen && styles.phoneBtnActive]}
+                    onPress={() => { setPagePickerOpen(false); setMenuOpen((o) => !o); }}
+                    accessibilityLabel="Menu"
+                  >
+                    <Feather name="more-horizontal" size={20} color={menuOpen ? theme.palette.cream : theme.color.fg1} />
+                  </Pressable>
+                  {/* Sounds gets its own button on a phone too — inside the
+                      menu it would be forgotten again. Lit while one plays. */}
+                  <Pressable
+                    style={[styles.phoneBtn, (showSoundPanel || soundPlaying) && styles.phoneBtnActive]}
+                    onPress={() => { setMenuOpen(false); setShowSoundPanel((v) => !v); }}
+                    accessibilityLabel="Soundscapes"
+                  >
+                    <Feather name="music" size={18} color={showSoundPanel || soundPlaying ? theme.palette.cream : theme.palette.forest} />
+                  </Pressable>
+                </View>
+
+                {menuOpen && (
+                  <View style={styles.phoneMenu}>
+                    <View style={styles.phoneMenuName}>
+              {editingName ? (
+                <TextInput
+                  style={styles.nameInput}
+                  value={journalName}
+                  onChangeText={setJournalName}
+                  onBlur={commitName}
+                  onSubmitEditing={commitName}
+                  autoFocus
+                />
+              ) : (
+                <Pressable style={styles.nameWrap} onPress={() => setEditingName(true)}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {journal?.name ?? journalName}
+                  </Text>
+                  <Feather name="edit-2" size={14} color={theme.color.fg3} />
+                </Pressable>
+              )}
+                    </View>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.phoneMenuRow}>
+                      {topControls}
+                    </ScrollView>
+                  </View>
+                )}
+
+                <Pressable
+                  ref={tourRefs.strip}
+                  style={[styles.phonePageBtn, pagePickerOpen && styles.phoneBtnActive]}
+                  onPress={() => { setMenuOpen(false); setPagePickerOpen((o) => !o); }}
+                  accessibilityLabel={`Page ${activePage} of ${pages.length}`}
+                >
+                  <Text style={[styles.phonePageNum, pagePickerOpen && { color: theme.palette.cream }]}>{activePage}</Text>
+                  <Text style={[styles.phonePageOf, pagePickerOpen && { color: theme.palette.cream }]}>of {pages.length}</Text>
+                </Pressable>
+
+                {pagePickerOpen && (
+                  <View style={styles.phonePicker}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.phonePickerRow}>
+                      {pages.map((_, i) => {
+                        const pg = i + 1;
+                        const on = pg === activePage;
+                        return (
+                          <Pressable
+                            key={pg}
+                            style={[styles.phonePickerChip, on && styles.thumbActive]}
+                            onPress={() => { setPagePickerOpen(false); goToPage(pg); }}
+                          >
+                            <Text style={[styles.thumbNum, on && styles.thumbNumActive]}>{pg}</Text>
+                          </Pressable>
+                        );
+                      })}
+                      <Pressable
+                        style={[styles.phonePickerChip, styles.phonePickerAdd, pages.length >= MAX_PAGES && styles.dimmed]}
+                        onPress={() => { setPagePickerOpen(false); addPage(); }}
+                        disabled={pages.length >= MAX_PAGES}
+                        accessibilityLabel="Add a page"
+                      >
+                        <Feather name="plus" size={16} color={theme.color.fg2} />
+                      </Pressable>
+                    </ScrollView>
+                    {!isCoverSpread && (
+                      <Pressable
+                        style={[styles.phonePickerDelete, !canDeletePage && styles.dimmed]}
+                        onPress={() => { setPagePickerOpen(false); handleDeletePage(); }}
+                        disabled={!canDeletePage}
+                        accessibilityLabel="Delete this page"
+                      >
+                        <Feather name="trash-2" size={15} color={canDeletePage ? theme.palette.danger : theme.color.fg4} />
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+              </>
+            )}
 
             {/* Floating add button */}
             <Pressable ref={tourRefs.fab} style={styles.fab} onPress={() => toggleDrawer(true)}>
@@ -3769,16 +4036,8 @@ export default function EditorScreen() {
               </Pressable>
             )}
 
-            {/* Ambient soundscapes */}
-            <Pressable
-              style={[styles.miniFab, { top: TEMPLATES_ENABLED ? 284 : 234 }, showSoundPanel && styles.miniFabActive]}
-              onPress={() => setShowSoundPanel((v) => !v)}
-            >
-              <Feather name="music" size={20} color={showSoundPanel ? theme.palette.cream : theme.palette.forest} />
-            </Pressable>
-
             {/* Shapes */}
-            <Pressable ref={tourRefs.lastTool} style={[styles.miniFab, { top: TEMPLATES_ENABLED ? 334 : 284 }]} onPress={() => { setPenMode(false); setShapePickerOpen(true); }}>
+            <Pressable ref={tourRefs.lastTool} style={[styles.miniFab, { top: TEMPLATES_ENABLED ? 284 : 234 }]} onPress={() => { setPenMode(false); setShapePickerOpen(true); }}>
               <Feather name="hexagon" size={20} color={theme.palette.forest} />
             </Pressable>
 
@@ -3859,7 +4118,7 @@ export default function EditorScreen() {
             />
 
             {/* Delete page — quiet affordance at the canvas bottom */}
-            {!isCoverSpread && (
+            {!isCoverSpread && !phoneLayout && (
               <Pressable
                 style={[styles.deletePageBtn, !canDeletePage && styles.dimmed]}
                 onPress={handleDeletePage}
@@ -3884,7 +4143,7 @@ export default function EditorScreen() {
         {layerPanelOpen && (
           <>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setLayerPanelOpen(false)} />
-            <View style={styles.layerPanel}>
+            <View style={[styles.layerPanel, phoneLayout && styles.layerPanelPhone]}>
               <View style={styles.layerPanelHeader}>
                 <Text style={styles.layerPanelTitle}>Layers</Text>
                 <Text style={styles.layerPanelHint}>top of the list is on top</Text>
@@ -3978,6 +4237,8 @@ export default function EditorScreen() {
           style={[
             styles.drawer,
             isPhone && styles.drawerCompact,
+            phoneLayout && styles.drawerFull,
+            phoneLayout && { paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: insets.bottom },
             drawerAnimStyle,
           ]}
         >
@@ -4030,6 +4291,7 @@ export default function EditorScreen() {
         {/* ── Text editor ───────────────────────────────────────────── */}
         {editingTextItem && (
           <TextEditorModal
+            full={phoneLayout}
             item={editingTextItem}
             onChange={(patch) => updateTextItem(editingTextItem.id, patch)}
             onClose={closeTextEditor}
@@ -4197,7 +4459,7 @@ export default function EditorScreen() {
         {shapePickerOpen && (
           <View style={styles.textModalScrim}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setShapePickerOpen(false)} />
-            <View style={styles.templateCard}>
+            <View style={[styles.templateCard, phoneLayout && styles.fullCard, phoneLayout && safePad]}>
               <View style={styles.templateHeader}>
                 <View>
                   <Text style={styles.drawerEyebrow}>SOLID SHAPES</Text>
@@ -4238,7 +4500,7 @@ export default function EditorScreen() {
                 </Pressable>
               </View>
 
-              <ScrollView contentContainerStyle={styles.shapeGrid}>
+              <ScrollView style={phoneLayout ? { flex: 1 } : undefined} contentContainerStyle={styles.shapeGrid}>
                 {SHAPES.map((s) => (
                   <Pressable key={s.key} style={styles.shapeTile} onPress={() => addShape(s.key)}>
                     <Svg width={52} height={52} viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -4273,10 +4535,14 @@ export default function EditorScreen() {
         )}
 
         {/* ── Soundscape player ────────────────────────────────────── */}
-        <SoundscapeBar visible={showSoundPanel} onClose={() => setShowSoundPanel(false)} />
+        <SoundscapeBar
+          visible={showSoundPanel}
+          onClose={() => setShowSoundPanel(false)}
+          onPlayingChange={setSoundPlaying}
+        />
 
         {/* ── First-run tour — steps through each feature ──────────── */}
-        {showTips && <Tour steps={editorTour(tourRefs)} onDone={dismissTips} />}
+        {showTips && <Tour steps={editorTour(tourRefs, phoneLayout)} onDone={dismissTips} />}
 
         {/* ── Purchase arrival ──────────────────────────────────────── */}
         {pendingDelivery.length > 0 && (
@@ -4298,8 +4564,19 @@ export default function EditorScreen() {
 
 // ─── Soundscape bar ───────────────────────────────────────────────────────────
 
-function SoundscapeBar({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+function SoundscapeBar({
+  visible,
+  onClose,
+  onPlayingChange,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onPlayingChange?: (playing: boolean) => void;
+}) {
   const [activeId, setActiveId] = useState<SoundscapeId | null>(null);
+  useEffect(() => {
+    onPlayingChange?.(activeId !== null);
+  }, [activeId]);
   const player = useAudioPlayer(null);
 
   useEffect(() => {
@@ -4511,6 +4788,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.palette.hairline,
   },
+  soundBtn: { borderColor: theme.palette.forest },
+  soundBtnActive: { backgroundColor: theme.palette.forest },
+  soundTextActive: { color: theme.palette.cream },
   layersText: {
     fontFamily: theme.font.ui,
     fontSize: 13,
@@ -4522,6 +4802,7 @@ const styles = StyleSheet.create({
   },
 
   // Layers panel
+  layerPanelPhone: { top: 8, maxHeight: '94%' },
   layerPanel: {
     position: 'absolute',
     top: 60,
@@ -4741,7 +5022,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    padding: CANVAS_PAD,
   },
   spreadContainer: {
     // Fixed layout box (SPREAD × baseScale); zoom only changes the transform.
@@ -4957,6 +5238,93 @@ const styles = StyleSheet.create({
   toolDanger: {},
 
   // Page nav
+  pageNavPhoneLeft: { left: 14, top: 'auto', bottom: 10, marginTop: 0 },
+  pageNavPhoneRight: { right: 24, top: 'auto', bottom: 10, marginTop: 0 },
+
+  // Phone layout — floating controls instead of the top bar and page strip
+  phoneRail: { position: 'absolute', top: 10, left: 14, gap: 10, zIndex: 40 },
+  phoneBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,253,246,0.94)',
+    borderWidth: 1,
+    borderColor: theme.palette.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...theme.shadow.paper,
+  },
+  phoneBtnActive: { backgroundColor: theme.palette.forest, borderColor: 'transparent' },
+  phoneMenu: {
+    position: 'absolute',
+    top: 10,
+    left: 68,
+    right: 88,
+    zIndex: 160,
+    backgroundColor: theme.color.surface,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.palette.hairline,
+    paddingVertical: 8,
+    gap: 6,
+    ...theme.shadow.lift,
+  },
+  phoneMenuName: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, minHeight: 32 },
+  phoneMenuRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10 },
+  phonePageBtn: {
+    position: 'absolute',
+    left: 14,
+    bottom: 64,
+    zIndex: 40,
+    width: 44,
+    height: 50,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,253,246,0.94)',
+    borderWidth: 1,
+    borderColor: theme.palette.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...theme.shadow.paper,
+  },
+  phonePageNum: { fontFamily: theme.font.ui, fontSize: 15, fontWeight: '700', color: theme.color.fg1 },
+  phonePageOf: { fontFamily: theme.font.ui, fontSize: 9, color: theme.color.fg3, marginTop: -1 },
+  phonePicker: {
+    position: 'absolute',
+    left: 68,
+    right: 88,
+    bottom: 10,
+    zIndex: 160,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.color.surface,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.palette.hairline,
+    padding: 8,
+    gap: 8,
+    ...theme.shadow.lift,
+  },
+  phonePickerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  phonePickerChip: {
+    width: 40,
+    height: 46,
+    borderRadius: theme.radius.xs,
+    backgroundColor: theme.color.surface,
+    borderWidth: 1,
+    borderColor: theme.palette.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  phonePickerAdd: { borderStyle: 'dashed', borderWidth: 1.5 },
+  phonePickerDelete: {
+    width: 40,
+    height: 46,
+    borderRadius: theme.radius.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderLeftWidth: 1,
+    borderLeftColor: theme.palette.hairlineSoft,
+  },
   pageNav: {
     position: 'absolute',
     top: '50%',
@@ -5026,6 +5394,10 @@ const styles = StyleSheet.create({
     ...theme.shadow.lift,
   },
   drawerCompact: { width: 340 },
+  // Phone: the drawer covers the whole editor, closed with its ✕.
+  // Pinned to BOTH edges: a percentage width is measured inside the safe-area
+  // margins on a notched iPhone, which left a strip uncovered on the right.
+  drawerFull: { left: 0, right: 0, width: 'auto', borderLeftWidth: 0, zIndex: 200 },
   drawerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -5650,6 +6022,30 @@ const styles = StyleSheet.create({
     borderColor: theme.palette.forest,
   },
   customSwatch: { alignItems: 'center', justifyContent: 'center' },
+  textFullCard: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: theme.color.surface,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  textFullBody: { flex: 1, flexDirection: 'row', gap: 18 },
+  textFullInput: { flex: 1, maxHeight: undefined },
+  textFullSide: { width: 300, flexGrow: 0 },
+  fullDone: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.palette.forest,
+  },
+  fullDoneText: { fontFamily: theme.font.ui, fontSize: 14, fontWeight: '600', color: theme.palette.cream },
   textModalActions: {
     marginTop: 8,
   },
@@ -5688,6 +6084,21 @@ const styles = StyleSheet.create({
   },
 
   // Template picker
+  /** Phone: a panel that fills the editor (inside the safe area). */
+  fullCard: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: 'auto',
+    maxWidth: '100%',
+    height: 'auto',
+    maxHeight: '100%',
+    borderRadius: 0,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+  },
   templateCard: {
     width: 560,
     maxWidth: '92%',

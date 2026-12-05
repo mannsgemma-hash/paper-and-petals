@@ -36,6 +36,15 @@ export default defineType({
     }),
     defineField({ name: 'publishAt', title: 'Publish at', type: 'datetime' }),
     defineField({ name: 'description', type: 'text', rows: 2 }),
+    defineField({
+      name: 'tags',
+      title: 'Search tags',
+      type: 'array',
+      of: [{ type: 'string' }],
+      options: { layout: 'tags' },
+      description:
+        'Words people might search for: what it shows (flower, ribbon, key), its style (modern, victorian), colours, seasons. Lowercase. Set by ingest and `npm run tag`; edit freely.',
+    }),
     defineField({ name: 'glyphFallback', title: 'Icon (Feather name)', type: 'string' }),
     defineField({ name: 'tone', type: 'string', description: 'Color tone key e.g. sage, rose, forest' }),
   ],

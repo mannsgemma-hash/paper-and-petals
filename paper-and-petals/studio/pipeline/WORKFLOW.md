@@ -145,3 +145,21 @@ and `spring-meadow` → `...collection.spring_meadow`. The app converts
 automatically; you just have to name the store product this way. Studio
 subscribers see every collection without this; it's only needed for one-time
 purchases. Free collections and Studio-only releases need nothing here.
+
+---
+
+## Search tags
+
+Every piece carries **search tags** ("flower", "ribbon", "modern", "gold"…) so
+people can find art by what it shows, not just its name, in the shop and the
+editor drawer. **Ingest adds them to new pieces automatically.**
+
+**Once, for art uploaded before tags existed** (from `studio\`, both keys set):
+```powershell
+npm run deploy                      # adds the "Search tags" field to Studio
+npm run tag                         # preview: how many pieces, rough cost
+npm run tag -- --yes --limit 20     # try 20, then look at them in Studio
+npm run tag -- --yes                # tag the rest (Batch API: minutes to an hour)
+```
+Safe to re-run: only untagged pieces are sent, so anything that failed is
+retried. Edit any tag by hand in Studio (open a piece → **Search tags**).
