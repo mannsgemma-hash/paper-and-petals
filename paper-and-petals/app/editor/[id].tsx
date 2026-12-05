@@ -1629,6 +1629,32 @@ interface DrawerBodyProps {
   placeUpload: (upload: Upload) => void;
   hoveredCategory: string | null;
   setHoveredCategory: (id: string | null) => void;
+  /** Search text. Lives in the editor so the phone header can hold the box. */
+  query: string;
+  setQuery: (q: string) => void;
+  /** Phone: the search box sits in the drawer header instead of above the grid. */
+  searchInHeader?: boolean;
+}
+
+/** The drawer's search box. Above the grid on iPad, in the header on a phone. */
+function DrawerSearch({ query, setQuery, style }: { query: string; setQuery: (q: string) => void; style?: object }) {
+  return (
+    <View style={[styles.drawerSearch, style]}>
+      <Feather name="search" size={16} color={theme.color.fg3} />
+      <TextInput
+        style={styles.drawerSearchInput}
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search your collection…"
+        placeholderTextColor={theme.color.fg4}
+      />
+      {query.length > 0 && (
+        <Pressable onPress={() => setQuery('')} hitSlop={8}>
+          <Feather name="x" size={14} color={theme.color.fg3} />
+        </Pressable>
+      )}
+    </View>
+  );
 }
 
 /** The virtual tab id for My Uploads — kept out of the shop categories. */
@@ -1640,9 +1666,14 @@ const COLLECTIONS_CAT = 'collections';
 /** Tiles mounted per page in the item drawer (see visibleItems). */
 const DRAWER_PAGE = 30;
 
-function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload, placeUpload, hoveredCategory, setHoveredCategory }: DrawerBodyProps) {
+function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload, placeUpload, hoveredCategory, setHoveredCategory, query, setQuery, searchInHeader }: DrawerBodyProps) {
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  // The category rail is taller than a phone in landscape. It scrolls, and a
+  // chevron at the foot says so until the last tab is in view.
+  const [railBox, setRailBox] = useState(0);
+  const [railContent, setRailContent] = useState(0);
+  const [railY, setRailY] = useState(0);
+  const railMore = railContent > railBox + 1 && railY + railBox < railContent - 4;
   const [drawerShown, setDrawerShown] = useState(DRAWER_PAGE);
   const ownedCollections = useAppStore((s) => s.ownedCollections);
   const legacyOwnedItems = useAppStore((s) => s.legacyOwnedItems);
@@ -1751,6 +1782,12 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         .slice(0, 8)
     : [];
 
+  /** Collection names a piece belongs to, for its label. Free loose pieces have none. */
+  const collectionNamesFor = (item: ShopItem) =>
+    (item.collectionIds ?? [])
+      .map((cid) => collections.find((c) => c.id === cid)?.name)
+      .filter((n): n is string => !!n);
+
   const renderTile = (item: ShopItem, keyPrefix = '') => {
     const toneKey = item.tone as keyof typeof SHOP_TONES;
     const tone = SHOP_TONES[toneKey] ?? SHOP_TONES.sage;
@@ -1771,6 +1808,18 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
           ]}
           onPress={() =>
             placeItem({ id: item.id, glyph: item.glyph, tone: item.tone, flowerAsset: item.flowerAsset })
+          }
+          // Touch has no hover: press and hold shows the same label, and
+          // lifting the finger hides it without placing the piece.
+          onLongPress={() => setHoveredItemId(keyPrefix + item.id)}
+          delayLongPress={350}
+          onPressOut={() =>
+            setHoveredItemId((cur) => (cur === keyPrefix + item.id ? null : cur))
+          }
+          accessibilityLabel={
+            collectionNamesFor(item).length
+              ? `${item.name}, from ${collectionNamesFor(item).join(', ')}`
+              : item.name
           }
           {...({
             onPointerEnter: () => setHoveredItemId(keyPrefix + item.id),
@@ -1797,7 +1846,12 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         </Pressable>
         {isHovered && (
           <View style={styles.itemTooltip} pointerEvents="none">
-            <Text style={styles.tooltipText}>{item.name}</Text>
+            <Text style={styles.tooltipText} numberOfLines={2}>{item.name}</Text>
+            {collectionNamesFor(item).length > 0 && (
+              <Text style={styles.tooltipSub} numberOfLines={2}>
+                {collectionNamesFor(item).join(' · ')}
+              </Text>
+            )}
           </View>
         )}
       </View>
@@ -1881,22 +1935,8 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         </View>
       ) : !uploadsMode ? (
       <View style={styles.drawerLeft}>
-        {/* Search */}
-        <View style={styles.drawerSearch}>
-          <Feather name="search" size={16} color={theme.color.fg3} />
-          <TextInput
-            style={styles.drawerSearchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search your collection…"
-            placeholderTextColor={theme.color.fg4}
-          />
-          {query.length > 0 && (
-            <Pressable onPress={() => setQuery('')} hitSlop={8}>
-              <Feather name="x" size={14} color={theme.color.fg3} />
-            </Pressable>
-          )}
-        </View>
+        {/* Search (on a phone it's in the header, to give the grid the height) */}
+        {!searchInHeader && <DrawerSearch query={query} setQuery={setQuery} />}
 
         {/* Item grid */}
         <ScrollView contentContainerStyle={visibleItems.length === 0 ? styles.drawerEmpty : undefined}>
@@ -1983,7 +2023,14 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
       )}
 
       {/* Category tabs on the right edge */}
-      <ScrollView style={styles.tabRail} contentContainerStyle={styles.tabRailContent}>
+      <View style={styles.tabRail}>
+      <ScrollView
+        contentContainerStyle={styles.tabRailContent}
+        onLayout={(e) => setRailBox(e.nativeEvent.layout.height)}
+        onContentSizeChange={(_w, h) => setRailContent(h)}
+        onScroll={(e) => setRailY(e.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={32}
+      >
         {EDITOR_CATEGORIES.map((c) => {
           const isActive = c.id === drawerCat;
           return (
@@ -2041,6 +2088,12 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
           </Pressable>
         </View>
       </ScrollView>
+      {railMore && (
+        <View style={styles.tabRailMore} pointerEvents="none">
+          <Feather name="chevron-down" size={14} color={theme.color.fg3} />
+        </View>
+      )}
+      </View>
 
       {/* Category tooltip — sibling to both ScrollViews so it's never clipped */}
       {hoveredCategory && (() => {
@@ -2666,6 +2719,7 @@ export default function EditorScreen() {
   const [zoom, setZoom] = useState(1.0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerCat, setDrawerCat] = useState('papers');
+  const [drawerQuery, setDrawerQuery] = useState('');
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
   const [layerPanelOpen, setLayerPanelOpen] = useState(false);
   const [clipboard, setClipboard] = useState<PlacedItem | null>(null);
@@ -4242,8 +4296,8 @@ export default function EditorScreen() {
             drawerAnimStyle,
           ]}
         >
-          <View style={styles.drawerHeader}>
-            <View>
+          <View style={[styles.drawerHeader, phoneLayout && styles.drawerHeaderPhone]}>
+            <View style={phoneLayout ? styles.drawerHeaderTitlePhone : undefined}>
               <Text style={styles.drawerEyebrow}>
                 {drawerCat === UPLOADS_CAT
                   ? 'YOUR FILES'
@@ -4259,6 +4313,27 @@ export default function EditorScreen() {
                     : EDITOR_CATEGORIES.find((c) => c.id === drawerCat)?.label}
               </Text>
             </View>
+            {/* Phone landscape is short: search and the shop button share the
+                title row so the item grid gets the height. */}
+            {phoneLayout && (
+              drawerCat !== UPLOADS_CAT && drawerCat !== COLLECTIONS_CAT ? (
+                <DrawerSearch query={drawerQuery} setQuery={setDrawerQuery} style={styles.drawerSearchHeader} />
+              ) : (
+                <View style={{ flex: 1 }} />
+              )
+            )}
+            {phoneLayout && (
+              <Button
+                title="Browse the Shop"
+                variant="secondary"
+                style={styles.drawerShopHeader}
+                textStyle={styles.drawerShopHeaderText}
+                onPress={() => {
+                  toggleDrawer(false);
+                  router.push('/(tabs)/shop');
+                }}
+              />
+            )}
             <Pressable onPress={() => toggleDrawer(false)} hitSlop={8}>
               <Feather name="x" size={20} color={theme.color.fg2} />
             </Pressable>
@@ -4273,9 +4348,13 @@ export default function EditorScreen() {
             placeUpload={placeUpload}
             hoveredCategory={hoveredCategory}
             setHoveredCategory={setHoveredCategory}
+            query={drawerQuery}
+            setQuery={setDrawerQuery}
+            searchInHeader={phoneLayout}
           />
 
-          {/* Shop CTA — more papers, stickers & seasonal packs */}
+          {/* Shop CTA — more papers, stickers & seasonal packs (in the header on a phone) */}
+          {!phoneLayout && (
           <View style={styles.drawerFooter}>
             <Button
               title="Browse the Shop"
@@ -4286,6 +4365,7 @@ export default function EditorScreen() {
               }}
             />
           </View>
+          )}
         </Animated.View>
 
         {/* ── Text editor ───────────────────────────────────────────── */}
@@ -5406,6 +5486,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: theme.palette.hairlineSoft,
   },
+  // Phone: one slim row holds the title, search, shop button and ✕.
+  drawerHeaderPhone: { paddingVertical: 8, paddingHorizontal: 14, gap: 12 },
+  drawerHeaderTitlePhone: { flexShrink: 0 },
+  drawerSearchHeader: { flex: 1, margin: 0, marginBottom: 0 },
+  drawerShopHeader: { minHeight: 38, paddingVertical: 0, paddingHorizontal: 16 },
+  drawerShopHeaderText: { fontSize: 13 },
   drawerEyebrow: {
     fontFamily: theme.font.ui,
     fontSize: 9,
@@ -5541,6 +5627,18 @@ const styles = StyleSheet.create({
     borderLeftColor: theme.palette.hairlineSoft,
   },
   tabRailContent: { paddingVertical: 8, alignItems: 'center', gap: 2 },
+  // "More below" hint at the foot of the rail when it doesn't all fit.
+  tabRailMore: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.color.surface,
+    opacity: 0.92,
+  },
   tabWrapper: {
     position: 'relative',
     alignItems: 'center',
@@ -5640,8 +5738,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: '100%',
     left: '50%',
-    marginLeft: -50,
-    width: 100,
+    marginLeft: -70,
+    width: 140,
     backgroundColor: theme.color.surface,
     borderWidth: 1,
     borderColor: theme.palette.hairline,
@@ -5657,6 +5755,14 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.ui,
     fontSize: 12,
     color: theme.color.fg1,
+  },
+  // Collection name under the item name in the item tooltip.
+  tooltipSub: {
+    fontFamily: theme.font.ui,
+    fontSize: 11,
+    color: theme.color.fg3,
+    textAlign: 'center',
+    marginTop: 2,
   },
   drawerFooter: {
     padding: 14,
