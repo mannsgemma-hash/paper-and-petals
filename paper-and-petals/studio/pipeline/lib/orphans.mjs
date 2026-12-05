@@ -27,5 +27,5 @@ export function findOrphans(items, collections) {
 }
 
 /** GROQ for the two queries both callers need, kept together so they match. */
-export const ITEMS_QUERY = `*[_type == "item"]{_id, name, free, category}`
+export const ITEMS_QUERY = `*[_type == "item"]{_id, name, free, category, _createdAt, "thumb": asset.asset->url}`
 export const COLLECTION_REFS_QUERY = `*[_type == "collection"]{_id, name, "itemRefs": items[]._ref}`

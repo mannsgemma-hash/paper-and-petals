@@ -6,3 +6,7 @@ dist/
 incoming/
 pipeline/out/
 pipeline/.ingest-cache.json
+
+# prune-orphans review output
+orphans-review.html
+delete-list.txt
