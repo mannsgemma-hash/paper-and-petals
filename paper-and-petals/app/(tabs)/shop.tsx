@@ -95,12 +95,15 @@ export default function ShopScreen() {
   }, []);
 
   const { width, height } = useWindowDimensions();
+  // The shop sits inside the safe area, which on a phone on its side takes
+  // ~60pt off each edge for the notch. Measure columns against what's left.
+  const insets = useSafeAreaInsets();
   // A phone on its side is wide but short: sized by width alone, a card was
   // taller than the screen. Size columns from the height instead, so a whole
   // card (art + name) fits under the top bar. iPads and upright phones keep
   // the width-based grid.
   const phoneLandscape = height < 500 && width > height;
-  const contentW = Math.min(width, 920) - 48;
+  const contentW = Math.min(width - insets.left - insets.right, 920) - 48;
   const phoneColColumns = Math.max(3, Math.floor(contentW / (height * 0.4)));
   const columns = phoneLandscape
     ? phoneColColumns + 1
@@ -1080,7 +1083,16 @@ const styles = StyleSheet.create({
     borderTopColor: theme.palette.hairlineSoft,
   },
   cardName: { fontFamily: theme.font.ui, fontSize: 14, fontWeight: '600', color: theme.color.fg1 },
-  cardFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  // Wraps rather than overlaps if a pill and the piece count ever outgrow a
+  // narrow card.
+  cardFoot: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 6,
+    rowGap: 4,
+  },
   pcs: {
     fontFamily: theme.font.ui,
     fontSize: 9,
