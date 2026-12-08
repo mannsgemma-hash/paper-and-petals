@@ -285,6 +285,7 @@ export default function ShopScreen() {
                   <CollectionCard
                     collection={c}
                     status={statusFor(c)}
+                    stacked={phoneLandscape}
                     onOpen={() => setOpenCollection(c)}
                   />
                 </View>
@@ -307,6 +308,7 @@ export default function ShopScreen() {
                 <CollectionCard
                   collection={c}
                   status={statusFor(c)}
+                  stacked={phoneLandscape}
                   onOpen={() => setOpenCollection(c)}
                 />
               </View>
@@ -528,10 +530,14 @@ function CollectionStatusPill({ status, price }: { status: CollectionStatus; pri
 function CollectionCard({
   collection,
   status,
+  stacked = false,
   onOpen,
 }: {
   collection: Collection;
   status: CollectionStatus;
+  // Narrow cards (5 across on a landscape phone) have no room for the pill
+  // and the piece count side by side, so the count goes underneath.
+  stacked?: boolean;
   onOpen: () => void;
 }) {
   return (
@@ -551,7 +557,7 @@ function CollectionCard({
         <Text style={styles.cardName} numberOfLines={1}>
           {collection.name}
         </Text>
-        <View style={styles.cardFoot}>
+        <View style={stacked ? styles.cardFootStacked : styles.cardFoot}>
           <CollectionStatusPill status={status} price={collection.price} />
           <Text style={styles.pcs}>{collection.pieceCount} PCS</Text>
         </View>
@@ -1081,6 +1087,7 @@ const styles = StyleSheet.create({
   },
   cardName: { fontFamily: theme.font.ui, fontSize: 14, fontWeight: '600', color: theme.color.fg1 },
   cardFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  cardFootStacked: { alignItems: 'flex-start', gap: 6 },
   pcs: {
     fontFamily: theme.font.ui,
     fontSize: 9,
