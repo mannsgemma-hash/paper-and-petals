@@ -61,7 +61,7 @@ import { matchesWords, searchWords } from '../../src/lib/search';
 import { resolveUploadSource } from '../../src/lib/uploadFiles';
 import { fetchCatalogue } from '../../src/services/content';
 import { loadLocalSpreads, saveLocalSpreads } from '../../src/lib/spreads';
-import { hasSeenEditorTips, markEditorTipsSeen } from '../../src/lib/storage';
+import { hasSeenEditorTips, loadPrefs, markEditorTipsSeen } from '../../src/lib/storage';
 import { onJournalClosed } from '../../src/lib/engagement';
 import { Tour, type TourStep } from '../../src/components/Tour';
 import { screen, track } from '../../src/lib/analytics';
@@ -2655,6 +2655,26 @@ function DeliveryOverlay({ items, onDone }: { items: ShopItem[]; onDone: () => v
   );
 }
 
+// ─── Export mark ──────────────────────────────────────────────────────────────
+
+/**
+ * "made with Paper & Petals" — drawn into the spread only while it is being
+ * captured for export, so it never shows while editing. Bottom-right of the
+ * right-hand page, on a soft cream pill so it reads on dark papers too.
+ */
+function ExportMark() {
+  return (
+    <View style={styles.exportMark} pointerEvents="none">
+      <Text style={styles.exportMarkMadeWith}>made with</Text>
+      <View style={styles.exportMarkRow}>
+        <Text style={styles.exportMarkWord}>Paper</Text>
+        <Text style={styles.exportMarkAmp}>&</Text>
+        <Text style={styles.exportMarkWord}>Petals</Text>
+      </View>
+    </View>
+  );
+}
+
 // ─── Main EditorScreen ────────────────────────────────────────────────────────
 
 export default function EditorScreen() {
@@ -2669,6 +2689,9 @@ export default function EditorScreen() {
   const clearPendingDelivery = useAppStore((s) => s.clearPendingDelivery);
   const noteRecentItem = useAppStore((s) => s.noteRecentItem);
   const addUpload = useAppStore((s) => s.addUpload);
+  const hasStudio = useAppStore((s) => s.hasStudio);
+  /** True only while a spread is being captured with the export mark. */
+  const [showExportMark, setShowExportMark] = useState(false);
 
   const { width: screenW, height: screenH } = useWindowDimensions();
 
@@ -3321,6 +3344,10 @@ export default function EditorScreen() {
     // Hide selection chrome before the snapshot.
     setSelectedId(null);
     setLayerPanelOpen(false);
+    // Free exports always carry the mark; Studio members can switch it off.
+    const prefs = await loadPrefs().catch(() => null);
+    const withMark = !hasStudio || (prefs?.exportMark ?? true);
+    setShowExportMark(withMark);
     await new Promise((r) => setTimeout(r, 120));
     try {
       const uri = await captureRef(spreadShotRef, {
@@ -3341,10 +3368,11 @@ export default function EditorScreen() {
           dialogTitle: 'Share your spread',
         });
       }
-      track('spread_exported', { journalId, page: activePage });
+      track('spread_exported', { journalId, page: activePage, mark: withMark });
     } catch (e) {
       Alert.alert('Export failed', 'We couldn’t capture this page — please try again.');
     } finally {
+      setShowExportMark(false);
       setExporting(false);
     }
   }
@@ -3882,6 +3910,7 @@ export default function EditorScreen() {
                         onRequestEdit={(id) => { setSelectedId(id); setTextEditorId(id); }}
                       />
                     )}
+                    {showExportMark && !flipState && <ExportMark />}
                   </View>
 
                   {/* Doodle capture layer — container coords, converted to spread
@@ -5113,6 +5142,38 @@ const styles = StyleSheet.create({
   spreadScaled: {
     // Default transform origin (center): scaling keeps the spread centered.
     ...theme.shadow.card,
+  },
+  exportMark: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    paddingHorizontal: 8,
+    paddingTop: 2,
+    paddingBottom: 3,
+    borderRadius: 10,
+    backgroundColor: 'rgba(250,245,236,0.75)',
+    alignItems: 'flex-end',
+    zIndex: 50,
+  },
+  exportMarkMadeWith: {
+    fontFamily: 'Caveat',
+    fontSize: 9,
+    lineHeight: 10,
+    color: theme.color.fg2,
+  },
+  exportMarkRow: { flexDirection: 'row', alignItems: 'baseline', gap: 2 },
+  exportMarkWord: {
+    fontFamily: theme.font.display,
+    fontSize: 10,
+    lineHeight: 12,
+    color: theme.color.fg1,
+  },
+  exportMarkAmp: {
+    fontFamily: theme.font.script,
+    fontStyle: 'italic',
+    fontSize: 11,
+    lineHeight: 12,
+    color: theme.palette.terracotta,
   },
   toolbarLayer: {
     position: 'absolute',

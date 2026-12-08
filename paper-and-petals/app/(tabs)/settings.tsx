@@ -63,6 +63,7 @@ export default function SettingsScreen() {
     const next = { ...prefs, [k]: v };
     setPrefs(next);
     savePrefs(next).catch(() => {});
+    if (k === 'exportMark') return;
     if (k === 'analytics') setAnalyticsEnabled(v);
     else {
       applyNotificationPrefs(next);
@@ -113,6 +114,24 @@ export default function SettingsScreen() {
               onPress={() => router.push('/studio')}
             />
           )}
+          <SettingsRow
+            divider
+            icon="image"
+            title="“Made with Paper & Petals” mark"
+            description={
+              hasStudio
+                ? 'A small credit in the corner of spreads you share or save.'
+                : 'A small credit on spreads you share. Studio members can turn it off.'
+            }
+            trailing={
+              hasStudio ? (
+                <Toggle on={prefs.exportMark} onChange={setPref('exportMark')} />
+              ) : (
+                <Feather name="lock" size={16} color={theme.color.fg4} />
+              )
+            }
+            onPress={hasStudio ? undefined : () => router.push('/studio')}
+          />
           <SettingsRow
             divider
             icon="heart"

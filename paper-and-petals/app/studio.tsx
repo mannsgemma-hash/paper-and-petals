@@ -46,6 +46,11 @@ const BENEFITS: { icon: any; title: string; body: string }[] = [
     title: 'Yours to keep, always',
     body: 'Anything you place in a journal stays in it forever — even if you pause.',
   },
+  {
+    icon: 'image',
+    title: 'Clean exports',
+    body: 'Share your spreads without the little “made with Paper & Petals” mark.',
+  },
 ];
 
 export default function StudioScreen() {
