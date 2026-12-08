@@ -20,9 +20,9 @@ Posts 1 to 6 go up before the first ad; 7 to 12 run alongside it. Swap in real c
 
 | # | When | Use this file | Caption |
 | --- | --- | --- | --- |
-| 1 | Week 1 Mon | Post0\_Welcome\_Hero.jpg | Welcome to Paper & Petals 🌸 A cozy junk journal for your iPad. Layer vintage papers, florals and keepsakes into beautiful pages: no glue, no mess, no scraps on the table. Download it here: \[link\] |
+| 1 | Week 1 Mon | Post0\_Welcome\_Hero.jpg | Welcome to Paper & Petals 🌸 A cozy junk journal for your iPad. Layer vintage papers, florals and keepsakes into beautiful pages, whenever you have a quiet moment. Download it here: \[link\] |
 | 2 | Week 1 Wed | Post1\_New\_This\_Week.jpg | New this week in the shop: Terracotta & Thyme, Sunday Colour Club and Snowlight & Clementine. All three are included with Studio and ready for your pages. Which would you start with? |
-| 3 | Week 1 Sat | Ad1\_Build\_Timelapse\_9x16.mp4 | Watch a whole journal page come together, with no glue and no mess. This spread uses one collection, Terracotta & Thyme, new in the shop this week. What would you add next? |
+| 3 | Week 1 Sat | Ad1\_Build\_Timelapse\_9x16.mp4 | Watch a whole journal page come together, one piece at a time. This spread uses one collection, Terracotta & Thyme, new in the shop this week. What would you add next? |
 | 4 | Week 2 Mon | Post4\_Terracotta\_Page.jpg (not made yet) | One collection, one cozy page. This spread was made entirely with Terracotta & Thyme: tomatoes, garden notes, a brass clip and a little watering can. Included with Studio. \[link\] |
 | 5 | Week 2 Wed | Post3\_Whats\_Blooming.jpg | A little prompt for your next page: what's blooming in your life right now? A new habit, a friendship, the garden? Share yours below. |
 | 6 | Week 2 Sat | Ad3\_Practise\_Then\_Print\_9x16.mp4 | Do you print your ephemera or keep it digital? With Paper & Petals you can do both: practise your layout on screen, then download collections you own and print them for your paper journal. \[link\] |
@@ -64,7 +64,7 @@ Meta lets you add up to five versions of each text field and mixes them for you,
 
 **Primary text**
 
-1. *Cozy:* Love paper crafting but not the mess? Paper & Petals is a cozy junk journal for your iPad. Layer vintage papers, florals and wax seals into beautiful pages, with free collections to get you started.
+1. *Cozy:* Five spare minutes in a waiting room, or an hour before bed? Paper & Petals is your journal, ready when you are, on your iPad or iPhone. Layer vintage papers, florals and wax seals into beautiful pages, with free collections to get you started.
 2. *Print:* Practise your layout before you print. Arrange vintage ephemera on your iPad until it's just right, then download collections you own and print them for your paper journal.
 3. *New every week:* New vintage collections every week. Bees, botanicals, art nouveau and bright modern pieces, ready to layer into journal pages on your iPad. Start with a free collection today.
 
@@ -93,3 +93,5 @@ Judge the ads on paying Studio subscribers, not likes or installs. Check weekly,
 | Day 14 | Comments on the ads | Reply to every one; questions show you what to say in the next ad |
 
 **Decide at day 14:** if cost per subscriber is below what a subscriber pays you in their first few months, raise the budget by about 20% a week. If not, test a new video or headline before spending more.
+
+> **Messaging note (8 Dec):** don't knock physical journaling. Lead with "Your journal, ready when you are" (fits spare moments: a waiting room, before bed) so it appeals to paper and digital journalers alike. Avoid "no glue", "no mess" and "without the mess".
