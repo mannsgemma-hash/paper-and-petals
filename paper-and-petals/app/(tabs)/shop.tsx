@@ -95,13 +95,22 @@ export default function ShopScreen() {
   }, []);
 
   const { width, height } = useWindowDimensions();
-  const columns = width >= 900 ? 4 : width >= 640 ? 3 : 2;
-  const colColumns = width >= 900 ? 3 : 2;
+  // A phone on its side is wide but short: sized by width alone, a card was
+  // taller than the screen. Size columns from the height instead, so a whole
+  // card (art + name) fits under the top bar. iPads and upright phones keep
+  // the width-based grid.
+  const phoneLandscape = height < 500 && width > height;
+  const contentW = Math.min(width, 920) - 48;
+  const phoneColColumns = Math.max(3, Math.floor(contentW / (height * 0.4)));
+  const columns = phoneLandscape
+    ? phoneColColumns + 1
+    : width >= 900 ? 4 : width >= 640 ? 3 : 2;
+  const colColumns = phoneLandscape ? phoneColColumns : width >= 900 ? 3 : 2;
   const narrowDetail = width < 680;
   // Any phone, either way up: the detail goes full screen.
   const compactDetail = width < 680 || height < 500;
   // Same width as a grid card, so the row reads as part of the shop.
-  const newCardW = (Math.min(width, 920) - 48) / colColumns;
+  const newCardW = contentW / colColumns;
 
   const statusFor = (c: Collection): CollectionStatus =>
     c.free ? 'free' : ownedCollections[c.id] ? 'owned' : hasStudio ? 'studio' : 'buy';
