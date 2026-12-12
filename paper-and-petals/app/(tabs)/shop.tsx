@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -118,6 +118,21 @@ export default function ShopScreen() {
   const statusFor = (c: Collection): CollectionStatus =>
     c.free ? 'free' : ownedCollections[c.id] ? 'owned' : hasStudio ? 'studio' : 'buy';
 
+  // Cheapest collection still to buy, for "From $5.99 each" in the two-ways
+  // panel. Null when there's nothing to buy or no sane price to quote.
+  const fromPrice = useMemo(() => {
+    const prices = collections
+      .filter((c) => !c.free && !ownedCollections[c.id])
+      .map((c) => c.price)
+      .filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    return prices.length ? Math.min(...prices) : null;
+  }, [collections, ownedCollections]);
+
+  // "Buy a collection" scrolls down to the grid.
+  const scrollRef = useRef<ScrollView>(null);
+  const collectionsY = useRef(0);
+  const sideBySide = width >= 560;
+
   const q = query.trim().toLowerCase();
   const words = useMemo(() => searchWords(query), [query]);
 
@@ -218,25 +233,51 @@ export default function ShopScreen() {
         <Image source={logoSage} style={styles.brandLogo} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll}>
         {/* Hero */}
         <Text style={styles.hero}>What will you craft today?</Text>
         <Text style={styles.heroSub}>Curated collections of papers, stickers, and treasures.</Text>
 
-        {/* Studio banner — the route to the whole catalogue */}
+        {/* Two ways to get collections: buy one to keep, or Studio for all.
+            Studio stays the featured tile; buying is shown as an equal,
+            plain choice so it isn't hidden inside the detail panel. */}
         {!hasStudio ? (
-          <Pressable style={styles.studioBanner} onPress={() => router.push('/studio')}>
-            <View style={styles.studioBannerIcon}>
-              <Feather name="package" size={20} color={theme.palette.cream} />
-            </View>
-            <View style={styles.studioBannerText}>
-              <Text style={styles.studioBannerTitle}>Unlock every collection with Studio</Text>
-              <Text style={styles.studioBannerSub}>
-                The whole living library + new collections every week. 7 days free.
-              </Text>
-            </View>
-            <Feather name="chevron-right" size={20} color={theme.palette.forest} />
-          </Pressable>
+          <View style={[styles.waysRow, !sideBySide && styles.waysStack]}>
+            <Pressable
+              style={[styles.wayBuy, styles.wayTile, sideBySide && styles.wayTileSide]}
+              onPress={() =>
+                scrollRef.current?.scrollTo({ y: Math.max(0, collectionsY.current - 12), animated: true })
+              }
+              accessibilityRole="button"
+            >
+              <View style={[styles.studioBannerIcon, styles.wayIconBuy]}>
+                <Feather name="shopping-bag" size={18} color={theme.palette.forest} />
+              </View>
+              <View style={styles.studioBannerText}>
+                <Text style={styles.studioBannerTitle}>Buy a collection</Text>
+                <Text style={styles.studioBannerSub}>
+                  {fromPrice != null ? `From $${money(fromPrice)} each. ` : ''}Yours to keep, with the art to print.
+                </Text>
+              </View>
+              <Feather name="chevron-down" size={20} color={theme.palette.forest} />
+            </Pressable>
+            <Pressable
+              style={[styles.studioBanner, styles.wayTile, sideBySide && styles.wayTileSide]}
+              onPress={() => router.push('/studio')}
+              accessibilityRole="button"
+            >
+              <View style={styles.studioBannerIcon}>
+                <Feather name="package" size={20} color={theme.palette.cream} />
+              </View>
+              <View style={styles.studioBannerText}>
+                <Text style={styles.studioBannerTitle}>Or get them all with Studio</Text>
+                <Text style={styles.studioBannerSub}>
+                  Every collection, plus new ones each week. 7 days free.
+                </Text>
+              </View>
+              <Feather name="chevron-right" size={20} color={theme.palette.forest} />
+            </Pressable>
+          </View>
         ) : (
           <View style={[styles.studioBanner, styles.studioBannerActive]}>
             <View style={styles.studioBannerIcon}>
@@ -297,7 +338,12 @@ export default function ShopScreen() {
         )}
 
         {/* ── Collections ─────────────────────────────────────────────── */}
-        <View style={[styles.sectionRow, { marginTop: 26 }]}>
+        <View
+          style={[styles.sectionRow, { marginTop: 26 }]}
+          onLayout={(e) => {
+            collectionsY.current = e.nativeEvent.layout.y;
+          }}
+        >
           <Text style={styles.sectionTitle}>Collections</Text>
           <Text style={styles.sectionCount}>{visibleCollections.length} BUNDLES</Text>
         </View>
@@ -521,9 +567,10 @@ function CollectionStatusPill({ status, price }: { status: CollectionStatus; pri
       </View>
     );
   }
+  // Say "Buy" on the card itself: a bare price read as a label, not an offer.
   return (
     <View style={styles.priceTag}>
-      <Text style={styles.priceText}>${money(price)}</Text>
+      <Text style={styles.priceText}>Buy · ${money(price)}</Text>
     </View>
   );
 }
@@ -687,18 +734,26 @@ function CollectionDetail({
   const cta = (
     <>
     {status === 'buy' ? (
+      // Two clear choices, buying first: this panel is about this collection.
       <View style={styles.colCta}>
         <Pressable
           style={[styles.buyGreen, purchasing && { opacity: 0.6 }]}
           onPress={() => onBuy(collection)}
           disabled={purchasing}
+          accessibilityRole="button"
         >
-          <Text style={styles.buyGreenText}>{purchasing ? 'Adding…' : 'Buy'}</Text>
+          <Feather name="shopping-bag" size={15} color={theme.palette.cream} />
+          <Text style={styles.buyGreenText}>
+            {purchasing ? 'Adding…' : `Buy this collection · $${money(collection.price)}`}
+          </Text>
         </Pressable>
-        <Text style={styles.colPrice}>${money(collection.price)}</Text>
-        <Pressable onPress={onUnlockStudio} hitSlop={6}>
-          <Text style={styles.orStudio}>or unlock all with Studio</Text>
+        <Text style={styles.buyNote}>Yours to keep, with the high-res art to download and print.</Text>
+        <Text style={styles.orDivider}>or</Text>
+        <Pressable style={styles.studioAlt} onPress={onUnlockStudio} accessibilityRole="button">
+          <Feather name="package" size={13} color={theme.palette.forest} />
+          <Text style={styles.studioAltText}>Get every collection with Studio</Text>
         </Pressable>
+        <Text style={styles.buyNote}>New collections each week. 7 days free.</Text>
       </View>
     ) : status === 'owned' ? (
       <View style={styles.colCta}>
@@ -1182,6 +1237,33 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     ...theme.shadow.paper,
   },
+  // Buy / Studio tiles: side by side on wide screens, stacked on narrow ones.
+  waysRow: {
+    flexDirection: 'row',
+    gap: 12,
+    maxWidth: 820,
+    width: '100%',
+    alignSelf: 'center',
+    marginBottom: 4,
+  },
+  waysStack: { flexDirection: 'column', maxWidth: 560 },
+  wayTile: { width: '100%', marginBottom: 0, maxWidth: undefined },
+  wayBuy: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: theme.color.surface,
+    borderWidth: 1,
+    borderColor: theme.palette.hairlineSoft,
+    borderRadius: theme.radius.lg,
+    padding: 16,
+  },
+  wayTileSide: { flex: 1, width: undefined },
+  wayIconBuy: {
+    backgroundColor: 'rgba(78,102,82,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(78,102,82,0.42)',
+  },
   studioBannerActive: {
     borderColor: 'rgba(78,102,82,0.4)',
     backgroundColor: 'rgba(78,102,82,0.06)',
@@ -1309,8 +1391,10 @@ const styles = StyleSheet.create({
   },
   colCta: { gap: 4, alignItems: 'flex-start' },
   buyGreen: {
-    height: 40,
-    paddingHorizontal: 26,
+    flexDirection: 'row',
+    gap: 8,
+    height: 42,
+    paddingHorizontal: 20,
     borderRadius: theme.radius.pill,
     backgroundColor: theme.palette.forest,
     alignItems: 'center',
@@ -1325,7 +1409,27 @@ const styles = StyleSheet.create({
     color: theme.palette.forest,
     marginTop: 2,
   },
-  orStudio: { fontFamily: theme.font.ui, fontSize: 12, fontWeight: '600', color: theme.palette.forest },
+  buyNote: { fontFamily: theme.font.ui, fontSize: 12, color: theme.color.fg3, marginTop: 2 },
+  orDivider: {
+    fontFamily: theme.font.ui,
+    fontSize: 11,
+    letterSpacing: 1.4,
+    fontWeight: '600',
+    color: theme.color.fg3,
+    marginTop: 6,
+  },
+  studioAlt: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    height: 38,
+    paddingHorizontal: 16,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(78,102,82,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(78,102,82,0.42)',
+  },
+  studioAltText: { fontFamily: theme.font.ui, fontSize: 13, fontWeight: '700', color: theme.palette.forest },
   ownForPrint: {
     flexDirection: 'row',
     alignItems: 'center',
