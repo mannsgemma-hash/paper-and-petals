@@ -238,6 +238,9 @@ async function main() {
       ...(g.col.cover ? { cover: g.col.cover } : {}),
       free: false,
       price: PRICE,
+      // Pin the store id the app expects (series r2, like ingest does); the
+      // app's and IAP sync's fallbacks differ, so never leave it to them.
+      productId: 'com.paperandpetals.collection.r2.' + g.plan.id.replace(/^collection-/, '').replace(/-/g, '_'),
       publishAt: HIDDEN_UNTIL,
       items: moved.map(ref),
     })
