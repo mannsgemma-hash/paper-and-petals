@@ -15,7 +15,8 @@
     "check-types": "node scripts/check-types.mjs",
     "prune-orphans": "node scripts/prune-orphans.mjs",
     "notify": "node scripts/notify.mjs",
-    "tag": "node scripts/tag.mjs"
+    "tag": "node scripts/tag.mjs",
+    "split-free": "node scripts/split-free.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.40.0",
