@@ -300,6 +300,21 @@ const SHAPES: { key: string; label: string; path: string }[] = [
   { key: 'hexagon', label: 'Hexagon', path: regularPolygon(6, -90) },
 ];
 
+/**
+ * Rectangles at photo proportions, for a mat or frame behind a photo. They are
+ * ordinary 'rect' shapes, just added at that width:height — so they save and
+ * render exactly like any other shape, and the side handles can still stretch
+ * them afterwards. 4:3 is the iPhone camera's default; 16:9 its wide option.
+ */
+const PHOTO_RECTS: { key: string; label: string; aspect: number }[] = [
+  { key: 'photo-4x3', label: 'Photo 4:3', aspect: 4 / 3 },
+  { key: 'photo-3x4', label: 'Photo 3:4', aspect: 3 / 4 },
+  { key: 'photo-16x9', label: 'Wide 16:9', aspect: 16 / 9 },
+  { key: 'photo-9x16', label: 'Tall 9:16', aspect: 9 / 16 },
+];
+/** Long side of a newly added photo rectangle, in spread units. */
+const PHOTO_RECT_LONG = 200;
+
 const shapePathFor = (key?: string): string =>
   SHAPES.find((s) => s.key === key)?.path ?? SHAPES[0].path;
 
@@ -860,7 +875,8 @@ interface PlacedItemViewProps {
   /** null clears the selection — tapping the selected item lets it go. */
   onSelect: (id: string | null) => void;
   onMoveEnd: (id: string, x: number, y: number) => void;
-  onResizeEnd: (id: string, w: number, h: number, fontSize?: number) => void;
+  /** x/y: the new centre, when a one-sided stretch moved it (shapes). */
+  onResizeEnd: (id: string, w: number, h: number, fontSize?: number, x?: number, y?: number) => void;
   /** Text grew/shrank: box height + compensating scale so the letters stay put. */
   onTextHeight: (id: string, h: number) => void;
   onRotateEnd: (id: string, rotate: number) => void;
@@ -1076,6 +1092,49 @@ function PlacedItemView({
       });
   }
 
+  /**
+   * Side handle (shapes only): free transform. Drags ONE edge along the
+   * piece's own axis, so width and height change independently — a square
+   * becomes a rectangle, a circle an oval. The opposite edge stays put, so the
+   * centre shifts by half the change, along the rotated axis.
+   */
+  function makeSideGesture(hx: number, hy: number) {
+    return Gesture.Pan()
+      .onBegin(() => {
+        startW.value = itemW.value;
+        startH.value = itemH.value;
+        startX.value = tx.value;
+        startY.value = ty.value;
+      })
+      .onUpdate((e) => {
+        const rad = (rot.value * Math.PI) / 180;
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const dx = e.translationX / spreadScale;
+        const dy = e.translationY / spreadScale;
+        if (hx !== 0) {
+          // Local x axis in spread space is (c, s).
+          const along = dx * c + dy * s;
+          const w = Math.max(MIN_ITEM_SIZE, Math.min(MAX_ITEM_SIZE, startW.value + hx * along));
+          const shift = (hx * (w - startW.value)) / 2;
+          itemW.value = w;
+          tx.value = startX.value + shift * c;
+          ty.value = startY.value + shift * s;
+        } else {
+          // Local y axis in spread space is (-s, c).
+          const along = -dx * s + dy * c;
+          const h = Math.max(MIN_ITEM_SIZE, Math.min(MAX_ITEM_SIZE, startH.value + hy * along));
+          const shift = (hy * (h - startH.value)) / 2;
+          itemH.value = h;
+          tx.value = startX.value - shift * s;
+          ty.value = startY.value + shift * c;
+        }
+      })
+      .onEnd(() => {
+        runOnJS(onResizeEnd)(item.id, itemW.value, itemH.value, undefined, tx.value, ty.value);
+      });
+  }
+
   /** Rotate handle: angle of the pointer around the item center, soft 15° snap. */
   const rotateHandleGesture = Gesture.Pan()
     .onBegin(() => {
@@ -1184,6 +1243,13 @@ function PlacedItemView({
     { hx: 1, hy: -1 },
     { hx: 1, hy: 1 },
     { hx: -1, hy: 1 },
+  ];
+  // Edge midpoints: free-transform handles, shapes only.
+  const SIDES = [
+    { hx: 0, hy: -1 },
+    { hx: 1, hy: 0 },
+    { hx: 0, hy: 1 },
+    { hx: -1, hy: 0 },
   ];
 
   /**
@@ -1353,6 +1419,22 @@ function PlacedItemView({
             />
           ))}
 
+          {/* Side handles: stretch width or height on its own (shapes) */}
+          {isShape &&
+            SIDES.map(({ hx, hy }) => (
+              <CornerHandle
+                key={`side-${hx},${hy}`}
+                hx={hx}
+                hy={hy}
+                gesture={makeSideGesture(hx, hy)}
+                tx={tx}
+                ty={ty}
+                itemW={itemW}
+                itemH={itemH}
+                pad={EDGE_PAD}
+              />
+            ))}
+
           {/* Rotate handle: stem + knob below the frame */}
           <Animated.View style={[styles.rotateHandleWrap, rotateWrapStyle]} pointerEvents="box-none">
             <View style={styles.rotateStem} />
@@ -1407,12 +1489,21 @@ function CornerHandle({
       <Animated.View
         style={[
           styles.handleTouch,
-          hx < 0 ? { left: -8 } : { right: -8 },
-          hy < 0 ? { top: -8 } : { bottom: -8 },
+          // 0 = an edge midpoint (side handle): centred on that edge.
+          hx === 0 ? { left: '50%', marginLeft: -12 } : hx < 0 ? { left: -8 } : { right: -8 },
+          hy === 0 ? { top: '50%', marginTop: -12 } : hy < 0 ? { top: -8 } : { bottom: -8 },
           style,
         ]}
       >
-        <View style={styles.handleDot} />
+        <View
+          style={
+            hx === 0
+              ? [styles.handleDot, styles.sideDotH]
+              : hy === 0
+                ? [styles.handleDot, styles.sideDotV]
+                : styles.handleDot
+          }
+        />
       </Animated.View>
     </GestureDetector>
   );
@@ -2217,7 +2308,8 @@ interface SpreadViewProps {
   /** null clears the selection — tapping the selected item lets it go. */
   onSelect: (id: string | null) => void;
   onMoveEnd: (id: string, x: number, y: number) => void;
-  onResizeEnd: (id: string, w: number, h: number, fontSize?: number) => void;
+  /** x/y: the new centre, when a one-sided stretch moved it (shapes). */
+  onResizeEnd: (id: string, w: number, h: number, fontSize?: number, x?: number, y?: number) => void;
   /** Text grew/shrank: box height + compensating scale so the letters stay put. */
   onTextHeight: (id: string, h: number) => void;
   onRotateEnd: (id: string, rotate: number) => void;
@@ -3007,13 +3099,21 @@ export default function EditorScreen() {
     scheduleSave(newPages);
   }
 
-  function handleResizeEnd(id: string, w: number, h: number, fontSize?: number) {
+  function handleResizeEnd(id: string, w: number, h: number, fontSize?: number, x?: number, y?: number) {
     const newPages = pages.map((p, i) =>
       i === activePage - 1
         ? {
             ...p,
             items: p.items.map((it) =>
-              it.id === id ? { ...it, w, h, ...(fontSize ? { fontSize } : {}) } : it,
+              it.id === id
+                ? {
+                    ...it,
+                    w,
+                    h,
+                    ...(fontSize ? { fontSize } : {}),
+                    ...(x !== undefined && y !== undefined ? { x, y } : {}),
+                  }
+                : it,
             ),
           }
         : p,
@@ -3207,7 +3307,10 @@ export default function EditorScreen() {
   }
 
   // ── Shapes tool ───────────────────────────────────────────────────────────
-  function addShape(shapeKey: string) {
+  function addShape(shapeKey: string, aspect?: number) {
+    // aspect = width / height, for the photo-proportion rectangles.
+    const w = aspect ? (aspect >= 1 ? PHOTO_RECT_LONG : PHOTO_RECT_LONG * aspect) : 140;
+    const h = aspect ? (aspect >= 1 ? PHOTO_RECT_LONG / aspect : PHOTO_RECT_LONG) : 140;
     const currentItems = pages[activePage - 1].items;
     const maxZ = currentItems.reduce((m, i) => Math.max(m, i.z), 0);
     const newItem: PlacedItem = {
@@ -3220,8 +3323,8 @@ export default function EditorScreen() {
       color: shapeColor,
       x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.3,
       y: SPREAD_H * 0.4 + Math.random() * SPREAD_H * 0.2,
-      w: 140,
-      h: 140,
+      w,
+      h,
       rotate: 0,
       z: maxZ + 1,
     };
@@ -3232,7 +3335,7 @@ export default function EditorScreen() {
     scheduleSave(newPages);
     setSelectedId(newItem.id);
     setShapePickerOpen(false);
-    track('shape_added', { shape: shapeKey });
+    track('shape_added', { shape: shapeKey, ...(aspect ? { aspect: Math.round(aspect * 100) / 100 } : {}) });
   }
 
   // Live-update a shape's fill colour while the picker is open (no history churn),
@@ -4618,7 +4721,25 @@ export default function EditorScreen() {
                     <Text style={styles.shapeLabel}>{s.label}</Text>
                   </Pressable>
                 ))}
+                {PHOTO_RECTS.map((r) => (
+                  <Pressable key={r.key} style={styles.shapeTile} onPress={() => addShape('rect', r.aspect)}>
+                    <View style={styles.photoRectSlot}>
+                      <Svg
+                        width={r.aspect >= 1 ? 52 : 52 * r.aspect}
+                        height={r.aspect >= 1 ? 52 / r.aspect : 52}
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                      >
+                        <SvgPath d={shapePathFor('rect')} fill={shapeColor} />
+                      </Svg>
+                    </View>
+                    <Text style={styles.shapeLabel}>{r.label}</Text>
+                  </Pressable>
+                ))}
               </ScrollView>
+              <Text style={styles.shapeHint}>
+                Tip: select a shape and drag the bars on its sides to stretch it wider or taller.
+              </Text>
             </View>
           </View>
         )}
@@ -5280,6 +5401,9 @@ const styles = StyleSheet.create({
     borderColor: theme.palette.forest,
     ...theme.shadow.tape,
   },
+  /** Side handles are pills along their edge, so they read as "stretch". */
+  sideDotH: { width: 20, height: 8, borderRadius: 4 },
+  sideDotV: { width: 8, height: 20, borderRadius: 4 },
   rotateHandleWrap: {
     position: 'absolute',
     top: '100%',
@@ -6335,6 +6459,19 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.ui,
     fontSize: 11,
     color: theme.color.fg3,
+  },
+  /** Keeps photo-rectangle previews in the same 52px box as the other shapes. */
+  photoRectSlot: {
+    width: 52,
+    height: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shapeHint: {
+    fontFamily: theme.font.ui,
+    fontSize: 12,
+    color: theme.color.fg3,
+    paddingTop: 12,
   },
 
   // Delivery / unboxing overlay
