@@ -63,12 +63,15 @@ export default function StudioScreen() {
   const setLegacyOwnedItemIds = useAppStore((s) => s.setLegacyOwnedItemIds);
   const [plan, setPlan] = useState<StudioPlan>('annual');
   const [busy, setBusy] = useState(false);
-  // Live store prices (shopper's currency); the hardcoded STUDIO_PRICING only
-  // shows until these arrive, or where there's no store (web / Expo Go).
-  const [prices, setPrices] = useState<StudioPrices | null>(null);
 
   useEffect(() => {
     screen('Studio');
+  }, []);
+
+  // Live store prices (shopper's currency); the hardcoded STUDIO_PRICING only
+  // shows until these arrive, or where there's no store (web / Expo Go).
+  const [prices, setPrices] = useState<StudioPrices | null>(null);
+  useEffect(() => {
     let alive = true;
     getStudioPrices().then((p) => {
       if (alive && p) setPrices(p);
