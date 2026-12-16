@@ -257,13 +257,16 @@ export const FALLBACK_COLLECTIONS: Collection[] = COLLECTION_META.map((meta) => 
 });
 
 /**
- * Display pricing for Studio. These must match the prices you configure in
- * App Store Connect / Google Play (RevenueCat charges the store price, this is
- * only what we render). Annual works out at $3.33/mo — a 44% saving.
+ * Fallback display pricing for Studio, used only until the live store prices
+ * load (and on web / Expo Go, where there's no store). The Studio screen
+ * prefers the real prices from RevenueCat (`getStudioPrices`), so changing the
+ * price in App Store Connect needs no app release. Keep these roughly in step
+ * with App Store Connect anyway: $49.99/yr works out at $4.17/mo, a 30% saving
+ * on 12 × $5.99.
  */
 export const STUDIO_PRICING = {
   monthly: { price: '$5.99', period: 'month' },
-  annual: { price: '$39.99', period: 'year', perMonth: '$3.33', saving: '44%' },
+  annual: { price: '$49.99', period: 'year', perMonth: '$4.17', saving: '30%' },
 } as const;
 
 /** Editor drawer categories — match the store taxonomy (minus "all"). */
