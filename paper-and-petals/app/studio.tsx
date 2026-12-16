@@ -15,9 +15,11 @@ import { theme } from '../src/theme/theme';
 import { useAppStore } from '../src/store/app';
 import { STUDIO_PRICING } from '../src/data/shop';
 import {
+  getStudioPrices,
   purchaseStudio,
   restorePurchases,
   type StudioPlan,
+  type StudioPrices,
 } from '../src/lib/revenuecat';
 import { screen, track } from '../src/lib/analytics';
 
@@ -61,10 +63,23 @@ export default function StudioScreen() {
   const setLegacyOwnedItemIds = useAppStore((s) => s.setLegacyOwnedItemIds);
   const [plan, setPlan] = useState<StudioPlan>('annual');
   const [busy, setBusy] = useState(false);
+  // Live store prices (shopper's currency); the hardcoded STUDIO_PRICING only
+  // shows until these arrive, or where there's no store (web / Expo Go).
+  const [prices, setPrices] = useState<StudioPrices | null>(null);
 
   useEffect(() => {
     screen('Studio');
+    let alive = true;
+    getStudioPrices().then((p) => {
+      if (alive && p) setPrices(p);
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
+
+  const annual = prices?.annual ?? STUDIO_PRICING.annual;
+  const monthlyPrice = prices?.monthly.price ?? STUDIO_PRICING.monthly.price;
 
   const subscribe = async () => {
     setBusy(true);
@@ -156,15 +171,15 @@ export default function StudioScreen() {
               selected={plan === 'annual'}
               onPress={() => setPlan('annual')}
               title="Annual"
-              price={STUDIO_PRICING.annual.price}
-              period={`per year · ${STUDIO_PRICING.annual.perMonth}/mo`}
-              badge={`Save ${STUDIO_PRICING.annual.saving}`}
+              price={annual.price}
+              period={`per year · ${annual.perMonth}/mo`}
+              badge={annual.saving ? `Save ${annual.saving}` : undefined}
             />
             <PlanCard
               selected={plan === 'monthly'}
               onPress={() => setPlan('monthly')}
               title="Monthly"
-              price={STUDIO_PRICING.monthly.price}
+              price={monthlyPrice}
               period="per month"
             />
 

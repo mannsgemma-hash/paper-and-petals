@@ -143,9 +143,11 @@ submitting, `node sync.mjs --list` must show every one **Purchasable**.
 | **Review screenshot** | a screenshot of the Studio purchase screen (any iPad screenshot size) |
 | **Review notes** | `Unlocks every collection in the shop while active. Purchase from Shop → Studio.` |
 
-Prices must match the app's Studio screen: **$5.99 a month** and **$39.99 a
-year** (AUD). If you choose different tiers, tell Claude so
-`src/data/shop.ts` (`STUDIO_PRICING`) is changed to match.
+Prices: **$5.99 a month** and **$49.99 a year** (AUD). The Studio screen reads
+the live prices from the store (via RevenueCat) and works out the "Save X%"
+badge and per-month figure from them, so a price change here needs no app
+release. `src/data/shop.ts` (`STUDIO_PRICING`) is only a fallback shown before
+the store answers; keep it roughly in step.
 
 ---
 
