@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Linking,
@@ -15,11 +15,14 @@ import { theme } from '../src/theme/theme';
 import { useAppStore } from '../src/store/app';
 import { STUDIO_PRICING } from '../src/data/shop';
 import {
+  getStudioPrices,
   purchaseStudio,
   restorePurchases,
   type StudioPlan,
+  type StudioPrices,
 } from '../src/lib/revenuecat';
 import { screen, track } from '../src/lib/analytics';
+import { maybeShowSkipStudioNudge } from '../src/components/SkipStudioSheet';
 
 // Apple requires working Terms and Privacy links on an auto-renewing
 // subscription's purchase screen (guideline 3.1.2).
@@ -62,9 +65,35 @@ export default function StudioScreen() {
   const [plan, setPlan] = useState<StudioPlan>('annual');
   const [busy, setBusy] = useState(false);
 
+  // Set when they leave for the shop themselves, so we don't nudge them there twice.
+  const headedToShop = useRef(false);
+
   useEffect(() => {
     screen('Studio');
+    // Runs however Studio closes (X button or swipe down). If they didn't
+    // subscribe, gently point them to buying a single collection instead.
+    return () => {
+      if (!useAppStore.getState().hasStudio && !headedToShop.current) {
+        void maybeShowSkipStudioNudge();
+      }
+    };
   }, []);
+
+  // Live store prices (shopper's currency); the hardcoded STUDIO_PRICING only
+  // shows until these arrive, or where there's no store (web / Expo Go).
+  const [prices, setPrices] = useState<StudioPrices | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getStudioPrices().then((p) => {
+      if (alive && p) setPrices(p);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const annual = prices?.annual ?? STUDIO_PRICING.annual;
+  const monthlyPrice = prices?.monthly.price ?? STUDIO_PRICING.monthly.price;
 
   const subscribe = async () => {
     setBusy(true);
@@ -156,15 +185,15 @@ export default function StudioScreen() {
               selected={plan === 'annual'}
               onPress={() => setPlan('annual')}
               title="Annual"
-              price={STUDIO_PRICING.annual.price}
-              period={`per year · ${STUDIO_PRICING.annual.perMonth}/mo`}
-              badge={`Save ${STUDIO_PRICING.annual.saving}`}
+              price={annual.price}
+              period={`per year · ${annual.perMonth}/mo`}
+              badge={annual.saving ? `Save ${annual.saving}` : undefined}
             />
             <PlanCard
               selected={plan === 'monthly'}
               onPress={() => setPlan('monthly')}
               title="Monthly"
-              price={STUDIO_PRICING.monthly.price}
+              price={monthlyPrice}
               period="per month"
             />
 
@@ -189,7 +218,12 @@ export default function StudioScreen() {
               <Text style={styles.altText}>
                 Prefer to buy once? Individual collections are yours forever.
               </Text>
-              <Pressable onPress={() => router.replace('/(tabs)/shop')}>
+              <Pressable
+                onPress={() => {
+                  headedToShop.current = true;
+                  router.replace('/(tabs)/shop');
+                }}
+              >
                 <Text style={styles.altLink}>Browse the shop →</Text>
               </Pressable>
             </View>
