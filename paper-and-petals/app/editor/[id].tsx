@@ -110,6 +110,19 @@ const TEXT_AIR = 0.3;
 const NEW_TEXT_FONT = 36;
 const NEW_TEXT_W = 240;
 const NEW_TEXT_H = 72;
+/**
+ * Auto-width text (every box made from Dec 2026 on): the box is as wide as its
+ * longest line, and only a typed return starts a new line. There is no cap at
+ * the page edge: people put their own breaks where they want them.
+ * Boxes saved before then have no `autoWidth` and keep the width they were
+ * given, so pages already made look exactly as they did.
+ */
+/** Side room so script swashes and italics never touch the box edge (x font size). */
+const TEXT_SIDE_AIR = 0.3;
+/** An empty or one-letter box still needs something to grab (x font size). */
+const TEXT_MIN_W = 1.2;
+/** Unconstrained width the hidden measuring copy lays out in. */
+const TEXT_MEASURE_W = SPREAD_W * 4;
 
 /** A text item's font size: stored, or derived the old way for older boxes. */
 function textFontSize(item: { fontSize?: number; h: number; textScale?: number }): number {
@@ -771,6 +784,8 @@ interface PlacedItem {
   fontSize?: number;
   /** Legacy text sizing (font = h · TEXT_FILL · textScale); read only for boxes without fontSize. */
   textScale?: number;
+  /** Text: the box's width follows the text (longest typed line). Unset on older boxes. */
+  autoWidth?: boolean;
   // Doodle fields (kind === 'doodle'): stroke points in [0..srcW]×[0..srcH]
   points?: { x: number; y: number }[];
   srcW?: number;
@@ -877,8 +892,8 @@ interface PlacedItemViewProps {
   onMoveEnd: (id: string, x: number, y: number) => void;
   /** x/y: the new centre, when a one-sided stretch moved it (shapes). */
   onResizeEnd: (id: string, w: number, h: number, fontSize?: number, x?: number, y?: number) => void;
-  /** Text grew/shrank: box height + compensating scale so the letters stay put. */
-  onTextHeight: (id: string, h: number) => void;
+  /** Text box measured itself: the height (and, for auto-width boxes, the width) it needs. */
+  onTextFit: (id: string, fit: { w?: number; h?: number }) => void;
   onRotateEnd: (id: string, rotate: number) => void;
   onRequestEdit: (id: string) => void;
 }
@@ -890,7 +905,7 @@ function PlacedItemView({
   onSelect,
   onMoveEnd,
   onResizeEnd,
-  onTextHeight,
+  onTextFit,
   onRotateEnd,
   onRequestEdit,
 }: PlacedItemViewProps) {
@@ -1233,6 +1248,14 @@ function PlacedItemView({
   const toneKey = item.tone as keyof typeof SHOP_TONES;
   const { bg, accent } = SHOP_TONES[toneKey] ?? SHOP_TONES.sage;
   const isText = item.kind === 'text';
+  const textLook = {
+    fontFamily: familyForFontKey(item.fontKey),
+    color: item.color ?? theme.palette.charcoal,
+    textAlign: item.align ?? ('center' as const),
+    fontWeight: item.bold ? ('700' as const) : ('normal' as const),
+    fontStyle: item.italic ? ('italic' as const) : ('normal' as const),
+    textDecorationLine: item.underline ? ('underline' as const) : ('none' as const),
+  };
   const isPhoto = item.kind === 'photo';
   const isDoodle = item.kind === 'doodle';
   const isShape = item.kind === 'shape';
@@ -1297,14 +1320,7 @@ function PlacedItemView({
               <Animated.Text
                 style={[
                   styles.textItem,
-                  {
-                    fontFamily: familyForFontKey(item.fontKey),
-                    color: item.color ?? theme.palette.charcoal,
-                    textAlign: item.align ?? 'center',
-                    fontWeight: item.bold ? ('700' as const) : ('normal' as const),
-                    fontStyle: item.italic ? ('italic' as const) : ('normal' as const),
-                    textDecorationLine: item.underline ? ('underline' as const) : ('none' as const),
-                  },
+                  textLook,
                   textAnimStyle,
                 ]}
                 onLayout={(e) => {
@@ -1316,11 +1332,31 @@ function PlacedItemView({
                     TEXT_MIN_FONT,
                     e.nativeEvent.layout.height + textFontSize(item) * TEXT_AIR,
                   );
-                  if (Math.abs(target - item.h) > 1) onTextHeight(item.id, target);
+                  if (Math.abs(target - item.h) > 1) onTextFit(item.id, { h: target });
                 }}
               >
                 {item.text || ' '}
               </Animated.Text>
+              {item.autoWidth && (
+                // A hidden, unwrapped copy of the text: its width is the
+                // longest typed line, which is what the box should be.
+                <View style={styles.textMeasure} pointerEvents="none">
+                  <Animated.Text
+                    style={[textLook, textAnimStyle]}
+                    onLayout={(e) => {
+                      if (gestureBusy.current) return;
+                      const fs = textFontSize(item);
+                      const target = Math.max(
+                        fs * TEXT_MIN_W,
+                        e.nativeEvent.layout.width + fs * TEXT_SIDE_AIR,
+                      );
+                      if (Math.abs(target - item.w) > 1) onTextFit(item.id, { w: target });
+                    }}
+                  >
+                    {item.text || ' '}
+                  </Animated.Text>
+                </View>
+              )}
             </View>
           ) : isPhoto ? (
             item.clipShape && item.flowerAsset != null ? (
@@ -2248,7 +2284,7 @@ function SpreadHalf({ pages, page, side }: { pages: PageState[]; page: number; s
           onSelect={noop}
           onMoveEnd={noop}
           onResizeEnd={noop}
-          onTextHeight={noop}
+          onTextFit={noop}
           onRotateEnd={noop}
           onRequestEdit={noop}
         />
@@ -2310,8 +2346,8 @@ interface SpreadViewProps {
   onMoveEnd: (id: string, x: number, y: number) => void;
   /** x/y: the new centre, when a one-sided stretch moved it (shapes). */
   onResizeEnd: (id: string, w: number, h: number, fontSize?: number, x?: number, y?: number) => void;
-  /** Text grew/shrank: box height + compensating scale so the letters stay put. */
-  onTextHeight: (id: string, h: number) => void;
+  /** Text box measured itself: the height (and, for auto-width boxes, the width) it needs. */
+  onTextFit: (id: string, fit: { w?: number; h?: number }) => void;
   onRotateEnd: (id: string, rotate: number) => void;
   onRequestEdit: (id: string) => void;
 }
@@ -2325,7 +2361,7 @@ function SpreadView({
   onSelect,
   onMoveEnd,
   onResizeEnd,
-  onTextHeight,
+  onTextFit,
   onRotateEnd,
   onRequestEdit,
 }: SpreadViewProps) {
@@ -2366,7 +2402,7 @@ function SpreadView({
             onSelect={onSelect}
             onMoveEnd={onMoveEnd}
             onResizeEnd={onResizeEnd}
-            onTextHeight={onTextHeight}
+            onTextFit={onTextFit}
             onRotateEnd={onRotateEnd}
             onRequestEdit={onRequestEdit}
           />
@@ -3123,11 +3159,15 @@ export default function EditorScreen() {
   }
 
   /**
-   * A text box reporting the height it needs. This is derived layout, not an
+   * A text box reporting the size it needs. This is derived layout, not an
    * edit the user made, so it saves but never adds an undo step — otherwise
    * simply opening a journal would fill the history with refits.
+   *
+   * A width change keeps the text's anchored edge still (left-aligned text
+   * grows to the right, right-aligned to the left, centred both ways), the way
+   * a line grows on paper.
    */
-  function handleTextHeight(id: string, h: number) {
+  function handleTextFit(id: string, fit: { w?: number; h?: number }) {
     // Functional update: several text boxes can report at once (opening a
     // journal measures them all), and a stale closure would let the last one
     // wipe out the others' fits.
@@ -3135,11 +3175,21 @@ export default function EditorScreen() {
       const pageIdx = activePage - 1;
       const current = prev[pageIdx]?.items.find((it) => it.id === id);
       if (!current) return prev;
-      if (Math.abs(current.h - h) < 1) return prev;
+      const next = { ...current };
+      if (fit.h != null && Math.abs(current.h - fit.h) >= 1) next.h = fit.h;
+      if (fit.w != null && Math.abs(current.w - fit.w) >= 1) {
+        const w = fit.w;
+        const oldL = current.x - current.w / 2;
+        const oldR = current.x + current.w / 2;
+        const align = current.align ?? 'center';
+        next.w = w;
+        next.x = align === 'left' ? oldL + w / 2 : align === 'right' ? oldR - w / 2 : current.x;
+      }
+      if (next.w === current.w && next.h === current.h) return prev;
       fitDirty.current = true;
       return prev.map((p, i) =>
         i === pageIdx
-          ? { ...p, items: p.items.map((it) => (it.id === id ? { ...it, h } : it)) }
+          ? { ...p, items: p.items.map((it) => (it.id === id ? next : it)) }
           : p,
       );
     });
@@ -3284,6 +3334,7 @@ export default function EditorScreen() {
       w: NEW_TEXT_W,
       h: NEW_TEXT_H,
       fontSize: NEW_TEXT_FONT,
+      autoWidth: true,
       rotate: 0,
       z: maxZ + 1,
     };
@@ -4008,7 +4059,7 @@ export default function EditorScreen() {
                         onSelect={setSelectedId}
                         onMoveEnd={handleMoveEnd}
                         onResizeEnd={handleResizeEnd}
-                        onTextHeight={handleTextHeight}
+                        onTextFit={handleTextFit}
                         onRotateEnd={handleRotateEnd}
                         onRequestEdit={(id) => { setSelectedId(id); setTextEditorId(id); }}
                       />
@@ -5968,6 +6019,15 @@ const styles = StyleSheet.create({
   textItem: {
     textAlign: 'center',
     width: '100%',
+  },
+  // Invisible, laid out wide so nothing wraps except at a typed return.
+  textMeasure: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: TEXT_MEASURE_W,
+    alignItems: 'flex-start',
+    opacity: 0,
   },
 
   // Photo items
