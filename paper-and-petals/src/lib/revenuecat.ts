@@ -148,6 +148,55 @@ export async function purchaseStudio(plan: StudioPlan): Promise<boolean> {
   return !!customerInfo?.entitlements?.active?.[STUDIO_ENTITLEMENT]
 }
 
+export interface StudioPrices {
+  monthly: { price: string }
+  annual: { price: string; perMonth: string; saving: string | null }
+}
+
+/**
+ * Live Studio prices from the store, in the shopper's own currency, with the
+ * annual plan's per-month price and its saving over 12 months of monthly
+ * worked out from those prices. Returns null when the store isn't available
+ * (web / Expo Go) or the offering hasn't loaded, so callers fall back to
+ * STUDIO_PRICING. Because nothing here is hardcoded, changing a price in App
+ * Store Connect updates the Studio screen without a new build.
+ */
+export async function getStudioPrices(): Promise<StudioPrices | null> {
+  if (!Purchases) return null
+  try {
+    const offerings = await Purchases.getOfferings()
+    const monthly = offerings?.current?.monthly?.product
+    const annual = offerings?.current?.annual?.product
+    if (!monthly?.priceString || !annual?.priceString) return null
+    return {
+      monthly: { price: monthly.priceString },
+      annual: {
+        price: annual.priceString,
+        perMonth: annual.pricePerMonthString || formatPrice(annual.price / 12, annual.currencyCode),
+        saving: annualSaving(monthly.price, annual.price),
+      },
+    }
+  } catch {
+    return null
+  }
+}
+
+/** "30%" when annual beats 12 × monthly by at least 5%, otherwise null. */
+export function annualSaving(monthlyPrice: number, annualPrice: number): string | null {
+  if (!(monthlyPrice > 0) || !(annualPrice > 0)) return null
+  // Round down so the badge never overstates the saving.
+  const pct = Math.floor((1 - annualPrice / (monthlyPrice * 12)) * 100)
+  return pct >= 5 ? `${pct}%` : null
+}
+
+function formatPrice(amount: number, currencyCode?: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode || 'USD' }).format(amount)
+  } catch {
+    return amount.toFixed(2)
+  }
+}
+
 /**
  * Buy a single collection — owned forever.
  *
