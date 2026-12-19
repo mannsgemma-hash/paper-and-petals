@@ -8,6 +8,7 @@ import { initAnalytics } from '../src/lib/analytics';
 import { initNotifications } from '../src/lib/notifications';
 import { installGlobalErrorHandler } from '../src/lib/errorReporting';
 import { ErrorBoundary } from '../src/components/ErrorBoundary';
+import { SkipStudioSheet } from '../src/components/SkipStudioSheet';
 import { useAppStore } from '../src/store/app';
 
 SplashScreen.preventAutoHideAsync();
@@ -56,6 +57,7 @@ export default function RootLayout() {
         <Stack.Screen name="library" />
         <Stack.Screen name="feedback" />
       </Stack>
+      <SkipStudioSheet />
     </ErrorBoundary>
   );
 }

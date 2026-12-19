@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Linking,
@@ -20,6 +20,7 @@ import {
   type StudioPlan,
 } from '../src/lib/revenuecat';
 import { screen, track } from '../src/lib/analytics';
+import { maybeShowSkipStudioNudge } from '../src/components/SkipStudioSheet';
 
 // Apple requires working Terms and Privacy links on an auto-renewing
 // subscription's purchase screen (guideline 3.1.2).
@@ -62,8 +63,18 @@ export default function StudioScreen() {
   const [plan, setPlan] = useState<StudioPlan>('annual');
   const [busy, setBusy] = useState(false);
 
+  // Set when they leave for the shop themselves, so we don't nudge them there twice.
+  const headedToShop = useRef(false);
+
   useEffect(() => {
     screen('Studio');
+    // Runs however Studio closes (X button or swipe down). If they didn't
+    // subscribe, gently point them to buying a single collection instead.
+    return () => {
+      if (!useAppStore.getState().hasStudio && !headedToShop.current) {
+        void maybeShowSkipStudioNudge();
+      }
+    };
   }, []);
 
   const subscribe = async () => {
@@ -189,7 +200,12 @@ export default function StudioScreen() {
               <Text style={styles.altText}>
                 Prefer to buy once? Individual collections are yours forever.
               </Text>
-              <Pressable onPress={() => router.replace('/(tabs)/shop')}>
+              <Pressable
+                onPress={() => {
+                  headedToShop.current = true;
+                  router.replace('/(tabs)/shop');
+                }}
+              >
                 <Text style={styles.altLink}>Browse the shop →</Text>
               </Pressable>
             </View>
