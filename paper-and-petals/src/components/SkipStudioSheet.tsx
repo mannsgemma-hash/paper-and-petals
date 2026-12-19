@@ -90,7 +90,7 @@ const styles = StyleSheet.create({
   scrim: {
     // absoluteFill as well as flex so it covers the screen on web too, where
     // the Modal root doesn't stretch its child.
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     flex: 1,
     backgroundColor: 'rgba(43,36,31,0.42)',
     alignItems: 'center',
