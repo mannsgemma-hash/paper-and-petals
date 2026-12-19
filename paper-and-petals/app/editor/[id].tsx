@@ -112,13 +112,11 @@ const NEW_TEXT_W = 240;
 const NEW_TEXT_H = 72;
 /**
  * Auto-width text (every box made from Dec 2026 on): the box is as wide as its
- * longest line, and only a typed return starts a new line. A line that would
- * outgrow the spread wraps at the spread's width, less this margin each side.
+ * longest line, and only a typed return starts a new line. There is no cap at
+ * the page edge: people put their own breaks where they want them.
  * Boxes saved before then have no `autoWidth` and keep the width they were
  * given, so pages already made look exactly as they did.
  */
-const TEXT_FIT_MARGIN = 12;
-const TEXT_FIT_MAX_W = SPREAD_W - TEXT_FIT_MARGIN * 2;
 /** Side room so script swashes and italics never touch the box edge (x font size). */
 const TEXT_SIDE_AIR = 0.3;
 /** An empty or one-letter box still needs something to grab (x font size). */
@@ -771,7 +769,7 @@ interface PlacedItem {
   fontSize?: number;
   /** Legacy text sizing (font = h · TEXT_FILL · textScale); read only for boxes without fontSize. */
   textScale?: number;
-  /** Text: the box's width follows the text (see TEXT_FIT_MAX_W). Unset on older boxes. */
+  /** Text: the box's width follows the text (longest typed line). Unset on older boxes. */
   autoWidth?: boolean;
   // Doodle fields (kind === 'doodle'): stroke points in [0..srcW]×[0..srcH]
   points?: { x: number; y: number }[];
@@ -1282,9 +1280,9 @@ function PlacedItemView({
                     onLayout={(e) => {
                       if (gestureBusy.current) return;
                       const fs = textFontSize(item);
-                      const target = Math.min(
-                        TEXT_FIT_MAX_W,
-                        Math.max(fs * TEXT_MIN_W, e.nativeEvent.layout.width + fs * TEXT_SIDE_AIR),
+                      const target = Math.max(
+                        fs * TEXT_MIN_W,
+                        e.nativeEvent.layout.width + fs * TEXT_SIDE_AIR,
                       );
                       if (Math.abs(target - item.w) > 1) onTextFit(item.id, { w: target });
                     }}
@@ -3067,9 +3065,7 @@ export default function EditorScreen() {
    *
    * A width change keeps the text's anchored edge still (left-aligned text
    * grows to the right, right-aligned to the left, centred both ways), the way
-   * a line grows on paper. If that would push the box past the spread's edge
-   * it slides back in instead, but never further in than it already sat, so a
-   * box someone parked half off the page isn't pulled about.
+   * a line grows on paper.
    */
   function handleTextFit(id: string, fit: { w?: number; h?: number }) {
     // Functional update: several text boxes can report at once (opening a
@@ -3086,13 +3082,8 @@ export default function EditorScreen() {
         const oldL = current.x - current.w / 2;
         const oldR = current.x + current.w / 2;
         const align = current.align ?? 'center';
-        let x = align === 'left' ? oldL + w / 2 : align === 'right' ? oldR - w / 2 : current.x;
-        const hiR = Math.max(SPREAD_W - TEXT_FIT_MARGIN, oldR);
-        const loL = Math.min(TEXT_FIT_MARGIN, oldL);
-        if (x + w / 2 > hiR) x = hiR - w / 2;
-        if (x - w / 2 < loL) x = loL + w / 2;
         next.w = w;
-        next.x = x;
+        next.x = align === 'left' ? oldL + w / 2 : align === 'right' ? oldR - w / 2 : current.x;
       }
       if (next.w === current.w && next.h === current.h) return prev;
       fitDirty.current = true;
