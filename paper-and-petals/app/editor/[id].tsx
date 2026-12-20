@@ -58,7 +58,9 @@ import { persistUploadFile, deleteUploadFile } from '../../src/lib/uploadFiles';
 import { JOURNAL_TEMPLATES, type JournalTemplate } from '../../src/data/templates';
 import { canvasSource, drawerThumbSource, thumbSource } from '../../src/lib/images';
 import { matchesWords, searchWords } from '../../src/lib/search';
-import { resolveUploadSource } from '../../src/lib/uploadFiles';
+import { resolveUploadSource, resolveUploadUri } from '../../src/lib/uploadFiles';
+import { cropPhoto, isFullCrop, keepOriginal, type CropRect } from '../../src/lib/photoCrop';
+import { PhotoCropper } from '../../src/components/PhotoCropper';
 import { fetchCatalogue } from '../../src/services/content';
 import { loadLocalSpreads, saveLocalSpreads } from '../../src/lib/spreads';
 import { hasSeenEditorTips, loadPrefs, markEditorTipsSeen } from '../../src/lib/storage';
@@ -804,6 +806,10 @@ interface PlacedItem {
   clipShape?: string;
   /** Which part of the artwork shows through the mask — a preserveAspectRatio align. */
   clipFocus?: string;
+  /** Photo crop: the untouched original file. `flowerAsset` holds the cropped copy. */
+  cropSource?: string;
+  /** Photo crop: the frame, as fractions of `cropSource`. */
+  cropRect?: CropRect;
   x: number;
   y: number;
   w: number;
@@ -1583,6 +1589,8 @@ interface ItemToolbarProps {
   flipOn?: boolean;
   onTornEdge?: () => void;
   tornOn?: boolean;
+  onCrop?: () => void;
+  cropOn?: boolean;
   /** What the pencil does for this item — "Edit text" or "Colour". */
   editLabel?: string;
 }
@@ -1600,6 +1608,8 @@ function ItemToolbar({
   flipOn,
   onTornEdge,
   tornOn,
+  onCrop,
+  cropOn,
   editLabel = 'Edit',
 }: ItemToolbarProps) {
   const [hovered, setHovered] = useState<string | null>(null);
@@ -1624,6 +1634,19 @@ function ItemToolbar({
             icon="sun"
             active={shadowOn}
             onPress={onToggleShadow}
+            hovered={hovered}
+            setHovered={setHovered}
+          />
+          <View style={styles.toolDivider} />
+        </>
+      )}
+      {onCrop && (
+        <>
+          <ToolButton
+            label="Crop"
+            icon="crop"
+            active={cropOn}
+            onPress={onCrop}
             hovered={hovered}
             setHovered={setHovered}
           />
@@ -2876,6 +2899,7 @@ export default function EditorScreen() {
   const [clipboard, setClipboard] = useState<PlacedItem | null>(null);
   const [textEditorId, setTextEditorId] = useState<string | null>(null);
   const [tornPickerId, setTornPickerId] = useState<string | null>(null);
+  const [cropEditId, setCropEditId] = useState<string | null>(null);
   const [penMode, setPenMode] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
@@ -3594,6 +3618,79 @@ export default function EditorScreen() {
     scheduleSave(newPages);
   }
 
+  // ── Photo crop ────────────────────────────────────────────────────────────
+  // Bakes the crop into a new file (so masks, torn edges and export all just
+  // work) and keeps the original beside it so the crop can be changed later.
+  // The piece keeps its centre and roughly its area, taking the new shape.
+  async function applyCrop(id: string, rect: CropRect) {
+    const item = pages[activePage - 1].items.find((it) => it.id === id);
+    if (!item || !item.flowerAsset || typeof item.flowerAsset !== 'object') {
+      setCropEditId(null);
+      return;
+    }
+    try {
+      const original = await keepOriginal(resolveUploadUri(item.cropSource ?? item.flowerAsset.uri));
+      let uri = original;
+      let aspect: number;
+      if (isFullCrop(rect)) {
+        const size = await new Promise<{ w: number; h: number }>((res, rej) =>
+          Image.getSize(original, (w, h) => res({ w, h }), rej),
+        );
+        aspect = size.w / size.h;
+      } else {
+        const out = await cropPhoto(original, rect);
+        uri = out.uri;
+        aspect = out.aspect;
+      }
+      // What's left of the picture stays the same size and in the same place
+      // on the page, so cropping never makes the photo jump.
+      const prev = item.cropRect ?? { x: 0, y: 0, w: 1, h: 1 };
+      const sx = item.w / prev.w;
+      const sy = item.h / prev.h;
+      let w = sx * rect.w;
+      let h = sy * rect.h;
+      if (Math.abs(w / h - aspect) > 0.02) h = w / aspect; // e.g. a piece stretched out of shape
+      const fit = Math.min(1, MAX_ITEM_SIZE / Math.max(w, h));
+      w = Math.max(MIN_ITEM_SIZE, w * fit);
+      h = Math.max(MIN_ITEM_SIZE, h * fit);
+      let dxl = (rect.x + rect.w / 2 - (prev.x + prev.w / 2)) * sx;
+      const dyl = (rect.y + rect.h / 2 - (prev.y + prev.h / 2)) * sy;
+      if (item.flipX) dxl = -dxl;
+      const rad = (item.rotate * Math.PI) / 180;
+      const x = item.x + dxl * Math.cos(rad) - dyl * Math.sin(rad);
+      const y = item.y + dxl * Math.sin(rad) + dyl * Math.cos(rad);
+      const full = isFullCrop(rect);
+      const newPages = pages.map((p, i) =>
+        i === activePage - 1
+          ? {
+              ...p,
+              items: p.items.map((it) =>
+                it.id === id
+                  ? {
+                      ...it,
+                      flowerAsset: { uri },
+                      cropSource: full ? undefined : original,
+                      cropRect: full ? undefined : rect,
+                      w,
+                      h,
+                      x,
+                      y,
+                    }
+                  : it,
+              ),
+            }
+          : p,
+      );
+      pushHistory(newPages);
+      scheduleSave(newPages);
+      setCropEditId(null);
+      track(full ? 'photo_crop_reset' : 'photo_cropped');
+    } catch (e) {
+      console.warn('Crop failed', e);
+      Alert.alert('Could not crop photo', 'Something went wrong cropping that picture. Please try again.');
+    }
+  }
+
   // ── Photo import ──────────────────────────────────────────────────────────
   async function addPhoto() {
     setPenMode(false);
@@ -3766,6 +3863,11 @@ export default function EditorScreen() {
   const selectedItem = selectedId ? currentPageItems.find((it) => it.id === selectedId) : null;
   const editingTextItem = textEditorId ? currentPageItems.find((it) => it.id === textEditorId) : null;
   const tornPickerItem = tornPickerId ? currentPageItems.find((it) => it.id === tornPickerId) : null;
+  const cropEditItem = cropEditId ? currentPageItems.find((it) => it.id === cropEditId) : null;
+  const cropEditOriginal =
+    cropEditItem && cropEditItem.flowerAsset && typeof cropEditItem.flowerAsset === 'object'
+      ? resolveUploadUri(cropEditItem.cropSource ?? cropEditItem.flowerAsset.uri)
+      : null;
   const canUndo = historyIdx > 0;
   const canRedo = historyIdx < history.length - 1;
   const isPhone = screenW < theme.layout.phoneBreakpoint;
@@ -4118,6 +4220,14 @@ export default function EditorScreen() {
                         // apply one any more.
                         onTornEdge={undefined}
                         tornOn={!!selectedItem.tornEdge && selectedItem.tornEdge !== 'none'}
+                        onCrop={
+                          selectedItem.kind === 'photo' &&
+                          selectedItem.flowerAsset != null &&
+                          typeof selectedItem.flowerAsset === 'object'
+                            ? () => setCropEditId(selectedItem.id)
+                            : undefined
+                        }
+                        cropOn={!isFullCrop(selectedItem.cropRect)}
                       />
                     </View>
                   )}
@@ -4558,6 +4668,17 @@ export default function EditorScreen() {
             item={editingTextItem}
             onChange={(patch) => updateTextItem(editingTextItem.id, patch)}
             onClose={closeTextEditor}
+          />
+        )}
+
+        {/* ── Photo cropper ─────────────────────────────────────────── */}
+        {cropEditItem && cropEditOriginal && (
+          <PhotoCropper
+            uri={cropEditOriginal}
+            initial={cropEditItem.cropRect}
+            flipped={!!cropEditItem.flipX}
+            onCancel={() => setCropEditId(null)}
+            onDone={(rect) => applyCrop(cropEditItem.id, rect)}
           />
         )}
 
