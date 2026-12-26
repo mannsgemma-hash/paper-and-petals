@@ -151,7 +151,7 @@ const editorTour = (r: TourRefs, phone = false): TourStep[] => {
   {
     icon: 'plus',
     title: 'Your collection',
-    body: 'Open the drawer of papers, stickers and treasures — tap any piece to place it on the page.',
+    body: 'Open the drawer of papers, stickers and treasures — tap as many pieces as you like to place them on the page, then tap ✕ to close it.',
     targets: [r.fab],
     card: { top: 156, right: 20 },
   },
@@ -1761,6 +1761,20 @@ interface DrawerBodyProps {
   setQuery: (q: string) => void;
   /** Phone: the search box sits in the drawer header instead of above the grid. */
   searchInHeader?: boolean;
+  /** Whether the drawer is on screen (it stays mounted while closed). */
+  open: boolean;
+  /** How many of each piece (item or upload id) were placed since it opened. */
+  added: Record<string, number>;
+}
+
+/** Marks a drawer tile as placed, with a count once there is more than one. */
+function AddedBadge({ count }: { count: number }) {
+  return (
+    <View style={styles.addedBadge} pointerEvents="none">
+      <Feather name="check" size={10} color={theme.palette.cream} />
+      {count > 1 && <Text style={styles.addedBadgeText}>{count}</Text>}
+    </View>
+  );
 }
 
 /** The drawer's search box. Above the grid on iPad, in the header on a phone. */
@@ -1793,7 +1807,7 @@ const COLLECTIONS_CAT = 'collections';
 /** Tiles mounted per page in the item drawer (see visibleItems). */
 const DRAWER_PAGE = 30;
 
-function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload, placeUpload, hoveredCategory, setHoveredCategory, query, setQuery, searchInHeader }: DrawerBodyProps) {
+function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload, placeUpload, hoveredCategory, setHoveredCategory, query, setQuery, searchInHeader, open, added }: DrawerBodyProps) {
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   // The category rail is taller than a phone in landscape. It scrolls, and a
   // chevron at the foot says so until the last tab is in view.
@@ -1805,7 +1819,13 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
   const ownedCollections = useAppStore((s) => s.ownedCollections);
   const legacyOwnedItems = useAppStore((s) => s.legacyOwnedItems);
   const hasStudio = useAppStore((s) => s.hasStudio);
-  const recentItemIds = useAppStore((s) => s.recentItemIds);
+  // Recents as they were when the drawer opened. The drawer stays open while
+  // pieces are placed, and a live list would reshuffle the grid under the
+  // finger after every tap.
+  const [recentItemIds, setRecentItemIds] = useState(() => useAppStore.getState().recentItemIds);
+  useEffect(() => {
+    if (open) setRecentItemIds(useAppStore.getState().recentItemIds);
+  }, [open]);
   const uploads = useAppStore((s) => s.uploads);
   const removeUpload = useAppStore((s) => s.removeUpload);
   const uploadsMode = drawerCat === UPLOADS_CAT;
@@ -1970,6 +1990,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
               <Text style={styles.tileNewText}>NEW</Text>
             </View>
           )}
+          {!!added[item.id] && <AddedBadge count={added[item.id]} />}
         </Pressable>
         {isHovered && (
           <View style={styles.itemTooltip} pointerEvents="none">
@@ -2126,6 +2147,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
                 <View key={u.id} style={styles.uploadTile}>
                   <Pressable style={styles.uploadTilePress} onPress={() => placeUpload(u)}>
                     <Image source={thumbSource({ uri: u.uri })} style={styles.uploadThumb} resizeMode="cover" />
+                    {!!added[u.id] && <AddedBadge count={added[u.id]} />}
                   </Pressable>
                   <Pressable
                     style={styles.uploadRemove}
@@ -2869,6 +2891,11 @@ export default function EditorScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1.0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  /** Pieces placed since the drawer opened: counts by item or upload id. */
+  const [drawerAdded, setDrawerAdded] = useState<Record<string, number>>({});
+  const drawerAddedTotal = Object.values(drawerAdded).reduce((n, c) => n + c, 0);
+  /** Where those pieces landed, so the next one can find some space. */
+  const drawerSpots = useRef<{ x: number; y: number }[]>([]);
   const [drawerCat, setDrawerCat] = useState('papers');
   const [drawerQuery, setDrawerQuery] = useState('');
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
@@ -2997,7 +3024,11 @@ export default function EditorScreen() {
   const toggleDrawer = (open: boolean) => {
     // Picking up any other tool puts the pen down, so nobody has to find the
     // pen button again to get out of drawing mode.
-    if (open) setPenMode(false);
+    if (open) {
+      setPenMode(false);
+      setDrawerAdded({});
+      drawerSpots.current = [];
+    }
     setDrawerOpen(open);
     drawerX.value = withTiming(open ? 0 : drawerOff, { duration: 320, easing: Easing.bezier(0.32, 0.72, 0.32, 1) });
   };
@@ -3095,6 +3126,35 @@ export default function EditorScreen() {
   }
 
   // ── Item placement ────────────────────────────────────────────────────────
+  /**
+   * Where the next piece from the drawer lands. The first goes to its usual
+   * spot. The drawer stays open for more, and those would pile up on it, so
+   * each later one takes the roomiest of a few random places on the same page.
+   */
+  function nextDrawerSpot(first: { x: number; y: number }) {
+    const taken = drawerSpots.current;
+    let best = first;
+    if (taken.length > 0) {
+      let bestGap = -1;
+      for (let n = 0; n < 16; n++) {
+        const x = PAGE_W * (0.2 + Math.random() * 0.62);
+        const y = SPREAD_H * (0.18 + Math.random() * 0.64);
+        const gap = Math.min(...taken.map((t) => Math.hypot(t.x - x, t.y - y)));
+        if (gap > bestGap) {
+          bestGap = gap;
+          best = { x, y };
+        }
+      }
+    }
+    drawerSpots.current = [...taken, best];
+    return best;
+  }
+
+  /** Count a placed piece, so the drawer can show it went on the page. */
+  function noteDrawerAdded(id: string) {
+    setDrawerAdded((cur) => ({ ...cur, [id]: (cur[id] ?? 0) + 1 }));
+  }
+
   function placeItem(shopItem: { id: string; glyph: string; tone: string; flowerAsset?: number | { uri: string } }) {
     const currentItems = pages[activePage - 1].items;
     const maxZ = currentItems.reduce((m, i) => Math.max(m, i.z), 0);
@@ -3105,8 +3165,10 @@ export default function EditorScreen() {
       glyph: shopItem.glyph,
       tone: shopItem.tone,
       flowerAsset: shopItem.flowerAsset,
-      x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.4,
-      y: SPREAD_H * 0.3 + Math.random() * SPREAD_H * 0.4,
+      ...nextDrawerSpot({
+        x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.4,
+        y: SPREAD_H * 0.3 + Math.random() * SPREAD_H * 0.4,
+      }),
       w: DEFAULT_ITEM_SIZE,
       h: DEFAULT_ITEM_SIZE,
       rotate: 0,
@@ -3120,7 +3182,7 @@ export default function EditorScreen() {
     scheduleSave(newPages);
     setSelectedId(newItem.id);
     noteRecentItem(shopItem.id);
-    toggleDrawer(false);
+    noteDrawerAdded(shopItem.id);
     track('item_placed', { category: drawerCat });
   }
 
@@ -3680,8 +3742,10 @@ export default function EditorScreen() {
       glyph: 'image',
       tone: 'cream',
       flowerAsset: { uri: upload.uri },
-      x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.3,
-      y: SPREAD_H * 0.4 + Math.random() * SPREAD_H * 0.2,
+      ...nextDrawerSpot({
+        x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.3,
+        y: SPREAD_H * 0.4 + Math.random() * SPREAD_H * 0.2,
+      }),
       w,
       h,
       rotate: 0,
@@ -3693,7 +3757,7 @@ export default function EditorScreen() {
     pushHistory(newPages);
     scheduleSave(newPages);
     setSelectedId(newItem.id);
-    toggleDrawer(false);
+    noteDrawerAdded(upload.id);
     track('upload_placed');
   }
 
@@ -4517,12 +4581,27 @@ export default function EditorScreen() {
                 }}
               />
             )}
-            <Pressable onPress={() => toggleDrawer(false)} hitSlop={8}>
-              <Feather name="x" size={20} color={theme.color.fg2} />
-            </Pressable>
+            <View style={styles.drawerClose}>
+              {drawerAddedTotal > 0 && (
+                <Text style={styles.drawerAddedText} accessibilityLiveRegion="polite">
+                  {drawerAddedTotal} added
+                </Text>
+              )}
+              <Pressable
+                style={styles.drawerCloseBtn}
+                onPress={() => toggleDrawer(false)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+              >
+                <Feather name="x" size={18} color={theme.palette.forest} />
+              </Pressable>
+            </View>
           </View>
 
           <DrawerBody
+            open={drawerOpen}
+            added={drawerAdded}
             shopItems={shopItems}
             drawerCat={drawerCat}
             setDrawerCat={setDrawerCat}
@@ -5725,6 +5804,22 @@ const styles = StyleSheet.create({
   // Phone: one slim row holds the title, search, shop button and ✕.
   drawerHeaderPhone: { paddingVertical: 8, paddingHorizontal: 14, gap: 12 },
   drawerHeaderTitlePhone: { flexShrink: 0 },
+  drawerClose: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 0 },
+  drawerCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: theme.palette.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerAddedText: {
+    fontFamily: theme.font.ui,
+    fontSize: 12,
+    fontWeight: '600',
+    color: theme.palette.forest,
+  },
   drawerSearchHeader: { flex: 1, margin: 0, marginBottom: 0 },
   drawerShopHeader: { minHeight: 38, paddingVertical: 0, paddingHorizontal: 16 },
   drawerShopHeaderText: { fontSize: 13 },
@@ -5837,6 +5932,27 @@ const styles = StyleSheet.create({
   tileNew: {
     borderWidth: 2,
     borderColor: theme.palette.terracotta,
+  },
+  // Bottom corner: NEW and the upload tile's ✕ already use the top right.
+  addedBadge: {
+    position: 'absolute',
+    bottom: 4,
+    right: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    minWidth: 18,
+    height: 18,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.palette.forest,
+  },
+  addedBadgeText: {
+    fontFamily: theme.font.ui,
+    fontSize: 10,
+    fontWeight: '700',
+    color: theme.palette.cream,
   },
   tileFlower: { width: '92%', height: '92%' },
   tileNewTag: {
