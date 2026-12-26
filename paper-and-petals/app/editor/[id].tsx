@@ -46,7 +46,8 @@ import Svg, {
   ClipPath,
   Image as SvgImage,
 } from 'react-native-svg';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { Screen } from '../../src/components/Screen';
 import { Button } from '../../src/components/Button';
 import { theme } from '../../src/theme/theme';
@@ -2333,6 +2334,67 @@ function FlipPage({
   );
 }
 
+/**
+ * The two-phase page turn, shared by the editor and the reader. `setPage` is
+ * called halfway through, once the turning page is edge-on.
+ */
+function usePageFlip(page: number, setPage: (page: number) => void) {
+  const [flipState, setFlipState] = useState<FlipState | null>(null);
+  const flipRot = useSharedValue(0);
+
+  function finishFlip(to: number) {
+    setPage(to);
+    setFlipState(null);
+  }
+
+  function startFlipPhaseB(dir: 'next' | 'prev', from: number, to: number) {
+    // Past 90° the turning page shows its back: the destination page landing.
+    setPage(to);
+    setFlipState({ dir, from, to, phase: 'B' });
+    flipRot.value = dir === 'next' ? 90 : -90;
+    flipRot.value = withTiming(0, { duration: FLIP_DURATION, easing: FLIP_EASING }, (finished) => {
+      if (finished) runOnJS(finishFlip)(to);
+    });
+  }
+
+  function flipTo(to: number) {
+    if (to === page || flipState) return;
+    const dir: 'next' | 'prev' = to > page ? 'next' : 'prev';
+    const from = page;
+    setFlipState({ dir, from, to, phase: 'A' });
+    flipRot.value = 0;
+    flipRot.value = withTiming(
+      dir === 'next' ? -90 : 90,
+      { duration: FLIP_DURATION, easing: FLIP_EASING },
+      (finished) => {
+        if (finished) runOnJS(startFlipPhaseB)(dir, from, to);
+        else runOnJS(finishFlip)(to);
+      },
+    );
+  }
+
+  return { flipState, flipRot, flipTo };
+}
+
+/** A spread mid-turn: the static base with the turning page over it. */
+function FlipStage({ pages, flip, rot }: { pages: PageState[]; flip: FlipState; rot: SharedValue<number> }) {
+  const side = (flip.dir === 'next') === (flip.phase === 'A') ? 'right' : 'left';
+  return (
+    <View style={styles.flipStage}>
+      {/* Static base: the side being revealed already shows the destination
+          spread; the other keeps the current one. */}
+      <View style={styles.spreadInner}>
+        <SpreadHalf pages={pages} page={flip.dir === 'next' ? flip.from : flip.to} side="left" />
+        <SpreadHalf pages={pages} page={flip.dir === 'next' ? flip.to : flip.from} side="right" />
+      </View>
+      {/* The turning page, hinged at the spine */}
+      <FlipPage side={side} rot={rot}>
+        <SpreadHalf pages={pages} page={flip.phase === 'A' ? flip.from : flip.to} side={side} />
+      </FlipPage>
+    </View>
+  );
+}
+
 // ─── SpreadView ───────────────────────────────────────────────────────────────
 
 interface SpreadViewProps {
@@ -2408,6 +2470,239 @@ function SpreadView({
           />
         ))}
       </View>
+    </View>
+  );
+}
+
+// ─── JournalReader ────────────────────────────────────────────────────────────
+
+/** Clear margin either side of the spread, where the arrows sit. */
+const READER_RAIL = 60;
+const READER_MAX_ZOOM = 3;
+/** How long the arrows and page number stay before fading out. */
+const READER_CONTROLS_MS = 3000;
+
+/** The last spread with anything on it; reading stops there, not at the blanks. */
+function lastFilledPage(pages: PageState[]): number {
+  for (let i = pages.length; i > 1; i--) {
+    if (pages[i - 1].items.length > 0) return i;
+  }
+  return 1;
+}
+
+/**
+ * Read-only view of a journal: the spread, as large as it fits, and nothing
+ * else. Swipe or tap either side to turn the page, pinch to look closer, tap
+ * the middle to bring the arrows back. Nothing here can change a page.
+ */
+function JournalReader({
+  pages,
+  startPage,
+  onClose,
+}: {
+  pages: PageState[];
+  startPage: number;
+  /** Called with the page that was open. */
+  onClose: (page: number) => void;
+}) {
+  const lastPage = lastFilledPage(pages);
+  const isEmpty = pages.every((p) => p.items.length === 0);
+  const [page, setPage] = useState(Math.min(startPage, lastPage));
+  const { flipState, flipRot, flipTo } = usePageFlip(page, setPage);
+  const [area, setArea] = useState<{ w: number; h: number } | null>(null);
+  const areaW = area?.w ?? 0;
+  const areaH = area?.h ?? 0;
+  const scale = Math.max(
+    0.2,
+    Math.min((areaW - READER_RAIL * 2) / SPREAD_W, (areaH - PHONE_GAP * 2) / SPREAD_H),
+  );
+
+  // ── Controls: shown on arrival, then out of the way ───────────────────────
+  const [controls, setControls] = useState(true);
+  const controlsFade = useSharedValue(1);
+  useEffect(() => {
+    controlsFade.value = withTiming(controls ? 1 : 0, { duration: theme.motion.durBase });
+    if (!controls) return;
+    const t = setTimeout(() => setControls(false), READER_CONTROLS_MS);
+    return () => clearTimeout(t);
+  }, [controls, page]);
+  const controlsStyle = useAnimatedStyle(() => ({ opacity: controlsFade.value }));
+  // The way out never disappears completely.
+  const closeStyle = useAnimatedStyle(() => ({ opacity: 0.35 + 0.65 * controlsFade.value }));
+
+  // ── Zoom ──────────────────────────────────────────────────────────────────
+  const zoom = useSharedValue(1);
+  const panX = useSharedValue(0);
+  const panY = useSharedValue(0);
+  const startZoom = useSharedValue(1);
+  const startPanX = useSharedValue(0);
+  const startPanY = useSharedValue(0);
+  const focalX = useSharedValue(0);
+  const focalY = useSharedValue(0);
+  const zoomStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: panX.value }, { translateY: panY.value }, { scale: zoom.value }],
+  }));
+
+  function turn(step: 1 | -1) {
+    const to = page + step;
+    if (to < 1 || to > lastPage || flipState) return;
+    zoom.value = withTiming(1);
+    panX.value = withTiming(0);
+    panY.value = withTiming(0);
+    flipTo(to);
+  }
+
+  // Declared before the gestures: worklets capture what they use when created.
+  /** Keep a zoomed spread from being dragged off the screen. */
+  function clampPan(v: number, size: number, areaSize: number) {
+    'worklet';
+    const max = Math.max(0, (size * scale * zoom.value - areaSize) / 2);
+    return Math.max(-max, Math.min(max, v));
+  }
+
+  const swipe = Gesture.Pan()
+    .maxPointers(1)
+    .minDistance(10)
+    .onBegin(() => {
+      startPanX.value = panX.value;
+      startPanY.value = panY.value;
+    })
+    .onUpdate((e) => {
+      if (zoom.value <= 1) return;
+      panX.value = clampPan(startPanX.value + e.translationX, SPREAD_W, areaW);
+      panY.value = clampPan(startPanY.value + e.translationY, SPREAD_H, areaH);
+    })
+    .onEnd((e) => {
+      if (zoom.value > 1) return;
+      if (Math.abs(e.translationX) < 40 || Math.abs(e.translationX) < Math.abs(e.translationY)) return;
+      runOnJS(turn)(e.translationX < 0 ? 1 : -1);
+    });
+
+  const pinch = Gesture.Pinch()
+    .onStart((e) => {
+      startZoom.value = zoom.value;
+      startPanX.value = panX.value;
+      startPanY.value = panY.value;
+      focalX.value = e.focalX - areaW / 2;
+      focalY.value = e.focalY - areaH / 2;
+    })
+    .onUpdate((e) => {
+      const z = Math.max(1, Math.min(READER_MAX_ZOOM, startZoom.value * e.scale));
+      const f = z / startZoom.value;
+      zoom.value = z;
+      // Keep whatever is between the fingers under them.
+      panX.value = clampPan(
+        e.focalX - areaW / 2 - (focalX.value - startPanX.value) * f, SPREAD_W, areaW,
+      );
+      panY.value = clampPan(
+        e.focalY - areaH / 2 - (focalY.value - startPanY.value) * f, SPREAD_H, areaH,
+      );
+    })
+    .onEnd(() => {
+      // Almost back to full size: settle there, so swipes turn pages again.
+      if (zoom.value >= 1.08) return;
+      zoom.value = withTiming(1);
+      panX.value = withTiming(0);
+      panY.value = withTiming(0);
+    });
+
+  const tap = Gesture.Tap()
+    .maxDistance(10)
+    .runOnJS(true)
+    .onEnd((e, success) => {
+      if (!success) return;
+      const atRest = zoom.value <= 1;
+      if (atRest && e.x < areaW * 0.3 && page > 1) turn(-1);
+      else if (atRest && e.x > areaW * 0.7 && page < lastPage) turn(1);
+      else setControls((c) => !c);
+    });
+
+  return (
+    <View
+      style={styles.reader}
+      onLayout={(e) => {
+        const { width: w, height: h } = e.nativeEvent.layout;
+        setArea({ w, h });
+      }}
+    >
+      <View style={styles.readerStage} pointerEvents="none">
+        {area && (
+          <Animated.View style={zoomStyle}>
+            <View style={{ width: SPREAD_W * scale, height: SPREAD_H * scale, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={[styles.spreadScaled, { width: SPREAD_W, height: SPREAD_H, transform: [{ scale }] }]}>
+                {flipState ? (
+                  <FlipStage pages={pages} flip={flipState} rot={flipRot} />
+                ) : (
+                  <SpreadView
+                    pages={pages}
+                    activePage={page}
+                    selectedId={null}
+                    spreadScale={scale}
+                    onCanvasTap={noop}
+                    onSelect={noop}
+                    onMoveEnd={noop}
+                    onResizeEnd={noop}
+                    onTextFit={noop}
+                    onRotateEnd={noop}
+                    onRequestEdit={noop}
+                  />
+                )}
+              </View>
+            </View>
+          </Animated.View>
+        )}
+      </View>
+
+      {/* Touches land on this sheet over the page, never on the pieces, which
+          still carry the editor's drag and pinch gestures. */}
+      <GestureDetector gesture={Gesture.Simultaneous(pinch, swipe, tap)}>
+        <View style={StyleSheet.absoluteFill} collapsable={false} />
+      </GestureDetector>
+
+      <Animated.View
+        style={[StyleSheet.absoluteFill, controlsStyle]}
+        pointerEvents={controls ? 'box-none' : 'none'}
+      >
+        {page > 1 && (
+          <Pressable
+            style={[styles.phoneBtn, styles.readerArrow, { left: 8 }]}
+            onPress={() => turn(-1)}
+            accessibilityLabel="Previous page"
+          >
+            <Feather name="chevron-left" size={24} color={theme.color.fg2} />
+          </Pressable>
+        )}
+        {page < lastPage && (
+          <Pressable
+            style={[styles.phoneBtn, styles.readerArrow, { right: 8 }]}
+            onPress={() => turn(1)}
+            accessibilityLabel="Next page"
+          >
+            <Feather name="chevron-right" size={24} color={theme.color.fg2} />
+          </Pressable>
+        )}
+        <View style={styles.readerCount} pointerEvents="none">
+          <Text style={styles.phonePageNum}>{page}</Text>
+          <Text style={styles.phonePageOf}>of {lastPage}</Text>
+        </View>
+      </Animated.View>
+
+      {isEmpty && (
+        <View style={styles.readerEmpty} pointerEvents="none">
+          <Text style={styles.readerEmptyText}>Nothing in this journal yet</Text>
+        </View>
+      )}
+
+      <Animated.View style={[styles.readerClose, closeStyle]}>
+        <Pressable
+          style={styles.phoneBtn}
+          onPress={() => onClose(page)}
+          hitSlop={8}
+          accessibilityLabel="Stop reading"
+        >
+          <Feather name="x" size={20} color={theme.color.fg1} />
+        </Pressable>
+      </Animated.View>
     </View>
   );
 }
@@ -2807,7 +3102,10 @@ function ExportMark() {
 
 export default function EditorScreen() {
   const router = useRouter();
-  const { id: journalId } = useLocalSearchParams<{ id: string }>();
+  // `mode=read` opens straight into the reader (the home shelf's Read button).
+  const { id: journalId, mode } = useLocalSearchParams<{ id: string; mode?: string }>();
+  const openedToRead = mode === 'read';
+  const [reading, setReading] = useState(openedToRead);
   const journal = useAppStore((s) => s.journals.find((j) => j.id === journalId));
   const renameJournal = useAppStore((s) => s.renameJournal);
   const shopItems = useAppStore((s) => s.shopItems);
@@ -2968,8 +3266,7 @@ export default function EditorScreen() {
   const spreadScale = baseScale * zoom;
 
   // ── Page flip animation ───────────────────────────────────────────────────
-  const [flipState, setFlipState] = useState<FlipState | null>(null);
-  const flipRot = useSharedValue(0);
+  const { flipState, flipRot, flipTo } = usePageFlip(activePage, setActivePage);
 
   // ── Drawer animation ──────────────────────────────────────────────────────
   const drawerX = useSharedValue(420);
@@ -3698,37 +3995,10 @@ export default function EditorScreen() {
   }
 
   // ── Page navigation ───────────────────────────────────────────────────────
-  function finishFlip(to: number) {
-    setActivePage(to);
-    setFlipState(null);
-  }
-
-  function startFlipPhaseB(dir: 'next' | 'prev', from: number, to: number) {
-    // Past 90° the turning page shows its back: the destination page landing.
-    setActivePage(to);
-    setFlipState({ dir, from, to, phase: 'B' });
-    flipRot.value = dir === 'next' ? 90 : -90;
-    flipRot.value = withTiming(0, { duration: FLIP_DURATION, easing: FLIP_EASING }, (finished) => {
-      if (finished) runOnJS(finishFlip)(to);
-    });
-  }
-
   function goToPage(newPage: number, pageCount = pages.length) {
     if (newPage < 1 || newPage > pageCount || newPage === activePage || flipState) return;
     setSelectedId(null);
-    const dir: 'next' | 'prev' = newPage > activePage ? 'next' : 'prev';
-    const from = activePage;
-    const to = newPage;
-    setFlipState({ dir, from, to, phase: 'A' });
-    flipRot.value = 0;
-    flipRot.value = withTiming(
-      dir === 'next' ? -90 : 90,
-      { duration: FLIP_DURATION, easing: FLIP_EASING },
-      (finished) => {
-        if (finished) runOnJS(startFlipPhaseB)(dir, from, to);
-        else runOnJS(finishFlip)(to);
-      },
-    );
+    flipTo(newPage);
   }
 
   function addPage() {
@@ -3751,6 +4021,30 @@ export default function EditorScreen() {
     setActivePage(Math.min(activePage, newPages.length));
     pushHistory(newPages);
     scheduleSave(newPages);
+  }
+
+  // ── Reading ───────────────────────────────────────────────────────────────
+  function startReading() {
+    if (flipState) return;
+    if (editingName) commitName();
+    setSelectedId(null);
+    setPenMode(false);
+    setLayerPanelOpen(false);
+    setShowSoundPanel(false);
+    setMenuOpen(false);
+    setReading(true);
+    track('journal_read', { journalId, from: 'editor' });
+  }
+
+  function stopReading(page: number) {
+    if (openedToRead) {
+      // Came from the shelf, so go back there rather than into the editor.
+      if (router.canGoBack()) router.back();
+      else router.replace('/(tabs)');
+      return;
+    }
+    setActivePage(page);
+    setReading(false);
   }
 
   // ── Name editing ──────────────────────────────────────────────────────────
@@ -3818,15 +4112,19 @@ export default function EditorScreen() {
     ? Math.max(8, Math.min(rawTop, containerH - TB_H - 8))
     : 0;
 
-  const flipSide: 'left' | 'right' = flipState
-    ? (flipState.dir === 'next') === (flipState.phase === 'A')
-      ? 'right'
-      : 'left'
-    : 'right';
-
   // The top bar's buttons — in the bar on iPad, in the ••• menu on a phone.
   const topControls = (
     <>
+            {/* Read — the journal on its own, no tools */}
+            <Pressable
+              style={[styles.layersBtn, styles.soundBtn]}
+              onPress={startReading}
+              accessibilityLabel="Read this journal"
+            >
+              <Feather name="book-open" size={16} color={theme.palette.forest} />
+              {/* Icon only on an upright iPad mini, to leave the name room. */}
+              {(phoneLayout || screenW >= 820) && <Text style={styles.layersText}>Read</Text>}
+            </Pressable>
             {/* Soundscapes — in the top bar, with a label, so it isn't
                 forgotten among the side tools. Lit while a sound plays. */}
 {!phoneLayout && (
@@ -3918,9 +4216,19 @@ export default function EditorScreen() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
+      {/* While reading, a swipe from the screen's edge turns the page; it must
+          not also leave the journal. */}
+      <Stack.Screen options={{ gestureEnabled: !reading }} />
+      {reading && <StatusBar hidden />}
       <Screen texture={false} style={styles.root}>
+        {/* ── Reader — replaces every editing control ──────────────── */}
+        {/* history fills once the saved pages have loaded */}
+        {reading && history.length > 0 && (
+          <JournalReader pages={pages} startPage={activePage} onClose={stopReading} />
+        )}
+
         {/* ── Top bar (tablet) ────────────────────────────────────────── */}
-        {!phoneLayout && (
+        {!reading && !phoneLayout && (
         <View style={styles.topbar}>
           <Pressable style={styles.iconBtn} onPress={() => router.back()}>
             <Feather name="arrow-left" size={20} color={theme.color.fg1} />
@@ -3950,6 +4258,7 @@ export default function EditorScreen() {
         </View>
         )}
 
+        {!reading && (
         <View style={styles.body}>
           {/* ── Page strip ───────────────────────────────────────────── */}
           {!phoneLayout && (
@@ -4025,30 +4334,7 @@ export default function EditorScreen() {
                     ]}
                   >
                     {flipState ? (
-                      <View style={styles.flipStage}>
-                        {/* Static base: the side being revealed already shows the
-                            destination spread; the other keeps the current one. */}
-                        <View style={styles.spreadInner}>
-                          <SpreadHalf
-                            pages={pages}
-                            page={flipState.dir === 'next' ? flipState.from : flipState.to}
-                            side="left"
-                          />
-                          <SpreadHalf
-                            pages={pages}
-                            page={flipState.dir === 'next' ? flipState.to : flipState.from}
-                            side="right"
-                          />
-                        </View>
-                        {/* The turning page, hinged at the spine */}
-                        <FlipPage side={flipSide} rot={flipRot}>
-                          <SpreadHalf
-                            pages={pages}
-                            page={flipState.phase === 'A' ? flipState.from : flipState.to}
-                            side={flipSide}
-                          />
-                        </FlipPage>
-                      </View>
+                      <FlipStage pages={pages} flip={flipState} rot={flipRot} />
                     ) : (
                       <SpreadView
                         pages={pages}
@@ -4375,6 +4661,7 @@ export default function EditorScreen() {
             )}
           </View>
         </View>
+        )}
 
         {/* ── Layers panel ──────────────────────────────────────────── */}
         {layerPanelOpen && (
@@ -4470,6 +4757,7 @@ export default function EditorScreen() {
         {drawerOpen && (
           <Pressable style={styles.drawerScrim} onPress={() => toggleDrawer(false)} />
         )}
+        {!reading && (
         <Animated.View
           style={[
             styles.drawer,
@@ -4550,6 +4838,7 @@ export default function EditorScreen() {
           </View>
           )}
         </Animated.View>
+        )}
 
         {/* ── Text editor ───────────────────────────────────────────── */}
         {editingTextItem && (
@@ -4823,10 +5112,10 @@ export default function EditorScreen() {
         />
 
         {/* ── First-run tour — steps through each feature ──────────── */}
-        {showTips && <Tour steps={editorTour(tourRefs, phoneLayout)} onDone={dismissTips} />}
+        {showTips && !reading && <Tour steps={editorTour(tourRefs, phoneLayout)} onDone={dismissTips} />}
 
         {/* ── Purchase arrival ──────────────────────────────────────── */}
-        {pendingDelivery.length > 0 && (
+        {pendingDelivery.length > 0 && !reading && (
           <DeliveryOverlay
             items={pendingDelivery}
             onDone={() => {
@@ -5604,6 +5893,32 @@ const styles = StyleSheet.create({
   },
   phonePageNum: { fontFamily: theme.font.ui, fontSize: 15, fontWeight: '700', color: theme.color.fg1 },
   phonePageOf: { fontFamily: theme.font.ui, fontSize: 9, color: theme.color.fg3, marginTop: -1 },
+
+  // Reader
+  reader: { flex: 1 },
+  readerStage: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  readerArrow: { position: 'absolute', top: '50%', marginTop: -22 },
+  readerCount: { position: 'absolute', left: 8, top: 10, width: 44, alignItems: 'center' },
+  readerClose: { position: 'absolute', right: 8, top: 10 },
+  readerEmpty: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 24,
+    alignItems: 'center',
+  },
+  readerEmptyText: {
+    fontFamily: theme.font.script,
+    fontStyle: 'italic',
+    fontSize: 17,
+    color: theme.color.fg1,
+    backgroundColor: 'rgba(255,253,246,0.94)',
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    overflow: 'hidden',
+  },
+
   phonePicker: {
     position: 'absolute',
     left: 68,

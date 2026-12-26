@@ -136,6 +136,11 @@ export default function HomeScreen() {
     }
   };
 
+  const readJournal = (j: Journal) => {
+    track('journal_read', { journalId: j.id, from: 'home' });
+    router.push(`/editor/${j.id}?mode=read`);
+  };
+
   const createWithCover = (coverKey: string) => {
     setPickingCover(false);
     const created = addJournal(coverKey);
@@ -258,6 +263,18 @@ export default function HomeScreen() {
               >
                 <JournalCover journal={j} active={isCenter} />
               </Pressable>
+              {/* Tapping the cover opens the journal to work on; this opens it
+                  to read, with no tools. */}
+              {isCenter && !j.isNew && (
+                <Pressable
+                  style={({ pressed }) => [styles.readBtn, pressed && { opacity: 0.85 }]}
+                  onPress={() => readJournal(j)}
+                  accessibilityLabel={`Read ${j.name}`}
+                >
+                  <Feather name="book-open" size={18} color={theme.palette.forest} />
+                  <Text style={styles.readBtnLabel}>Read</Text>
+                </Pressable>
+              )}
             </Animated.View>
           );
         })}
@@ -494,6 +511,27 @@ const styles = StyleSheet.create({
     height: CARD_H,
   },
   cardPress: { flex: 1 },
+  readBtn: {
+    position: 'absolute',
+    bottom: 18,
+    alignSelf: 'center',
+    height: 46,
+    paddingHorizontal: 20,
+    borderRadius: theme.radius.pill,
+    backgroundColor: 'rgba(255,253,246,0.96)',
+    borderWidth: theme.border.card,
+    borderColor: theme.palette.hairline,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    ...theme.shadow.paper,
+  },
+  readBtnLabel: {
+    fontFamily: theme.font.ui,
+    fontSize: 15,
+    fontWeight: '600',
+    color: theme.palette.forest,
+  },
   arrow: {
     position: 'absolute',
     top: '50%',
