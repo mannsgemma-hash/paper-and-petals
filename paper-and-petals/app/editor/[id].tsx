@@ -123,6 +123,18 @@ const TEXT_SIDE_AIR = 0.3;
 const TEXT_MIN_W = 1.2;
 /** Unconstrained width the hidden measuring copy lays out in. */
 const TEXT_MEASURE_W = SPREAD_W * 4;
+/**
+ * Paragraph text (`autoWidth: false`): the box keeps its width and the words
+ * wrap inside it, growing downwards. For journal entries rather than titles.
+ */
+const PARA_FONT = 18;
+const PARA_W = PAGE_W - 56;
+/** Gap kept from the top and bottom of the page while a paragraph is written. */
+const PARA_MARGIN = 14;
+/** Narrowest a paragraph can be dragged (x font size). */
+const PARA_MIN_W = 4;
+/** Below this height side handles would sit on top of the corner ones. */
+const TEXT_SIDE_HANDLE_MIN_H = 56;
 
 /** A text item's font size: stored, or derived the old way for older boxes. */
 function textFontSize(item: { fontSize?: number; h: number; textScale?: number }): number {
@@ -784,7 +796,11 @@ interface PlacedItem {
   fontSize?: number;
   /** Legacy text sizing (font = h · TEXT_FILL · textScale); read only for boxes without fontSize. */
   textScale?: number;
-  /** Text: the box's width follows the text (longest typed line). Unset on older boxes. */
+  /**
+   * Text: true = the box's width follows the text (longest typed line);
+   * false = a paragraph, wrapping at the box's width. Unset on older boxes,
+   * which also wrap at their width.
+   */
   autoWidth?: boolean;
   // Doodle fields (kind === 'doodle'): stroke points in [0..srcW]×[0..srcH]
   points?: { x: number; y: number }[];
@@ -969,6 +985,22 @@ function PlacedItemView({
     gestureBusy.current = v;
   };
   const isTextItem = item.kind === 'text';
+  // Text being stretched from the side re-wraps as it goes, so here (unlike a
+  // corner resize) its height reports are followed live.
+  const stretching = useRef(false);
+  const measuredH = useRef<number | null>(null);
+  const setStretching = (v: boolean) => {
+    stretching.current = v;
+    gestureBusy.current = v;
+  };
+  /** End of a side stretch: settle on the height last measured, top edge still. */
+  const finishStretch = (w: number, h: number, fontSize: number, x: number, y: number) => {
+    setStretching(false);
+    const finalH = measuredH.current ?? h;
+    const rad = (item.rotate * Math.PI) / 180;
+    const grow = (finalH - h) / 2;
+    onResizeEnd(item.id, w, finalH, fontSize, x - grow * Math.sin(rad), y + grow * Math.cos(rad));
+  };
 
   // runOnJS(true): run the callback directly on the JS thread so a mouse click
   // on web reliably re-selects the item.
@@ -1104,6 +1136,47 @@ function PlacedItemView({
       })
       .onFinalize(() => {
         runOnJS(setGestureBusy)(false);
+      });
+  }
+
+  /**
+   * Side handle for text: drags the left or right edge so the words re-wrap.
+   * The lettering keeps its size, and the far edge and the top stay put.
+   */
+  function makeTextWidthGesture(hx: number) {
+    const place = () => {
+      'worklet';
+      const rad = (rot.value * Math.PI) / 180;
+      const shift = (hx * (itemW.value - startW.value)) / 2;
+      const grow = (itemH.value - startH.value) / 2;
+      tx.value = startX.value + shift * Math.cos(rad) - grow * Math.sin(rad);
+      ty.value = startY.value + shift * Math.sin(rad) + grow * Math.cos(rad);
+    };
+    return Gesture.Pan()
+      .onBegin(() => {
+        startW.value = itemW.value;
+        startH.value = itemH.value;
+        startX.value = tx.value;
+        startY.value = ty.value;
+      })
+      .onStart(() => {
+        runOnJS(setStretching)(true);
+      })
+      .onUpdate((e) => {
+        const rad = (rot.value * Math.PI) / 180;
+        const along = (e.translationX * Math.cos(rad) + e.translationY * Math.sin(rad)) / spreadScale;
+        itemW.value = Math.max(
+          fontSV.value * PARA_MIN_W,
+          Math.min(MAX_ITEM_SIZE, startW.value + hx * along),
+        );
+        place();
+      })
+      .onEnd(() => {
+        place();
+        runOnJS(finishStretch)(itemW.value, itemH.value, fontSV.value, tx.value, ty.value);
+      })
+      .onFinalize(() => {
+        runOnJS(setStretching)(false);
       });
   }
 
@@ -1327,11 +1400,13 @@ function PlacedItemView({
                   // The box follows the text: its height is the lettering plus a
                   // little air. Skipped mid-gesture, where the box is already
                   // scaling in step with the font.
-                  if (gestureBusy.current) return;
                   const target = Math.max(
                     TEXT_MIN_FONT,
                     e.nativeEvent.layout.height + textFontSize(item) * TEXT_AIR,
                   );
+                  measuredH.current = target;
+                  if (stretching.current) itemH.value = target;
+                  if (gestureBusy.current) return;
                   if (Math.abs(target - item.h) > 1) onTextFit(item.id, { h: target });
                 }}
               >
@@ -1463,6 +1538,23 @@ function PlacedItemView({
                 hx={hx}
                 hy={hy}
                 gesture={makeSideGesture(hx, hy)}
+                tx={tx}
+                ty={ty}
+                itemW={itemW}
+                itemH={itemH}
+                pad={EDGE_PAD}
+              />
+            ))}
+
+          {/* Side handles on text: change where the words wrap */}
+          {isText &&
+            item.h >= TEXT_SIDE_HANDLE_MIN_H &&
+            [-1, 1].map((hx) => (
+              <CornerHandle
+                key={`text-${hx}`}
+                hx={hx}
+                hy={0}
+                gesture={makeTextWidthGesture(hx)}
                 tx={tx}
                 ty={ty}
                 itemW={itemW}
@@ -2415,32 +2507,47 @@ function SpreadView({
 // ─── TextEditorModal ──────────────────────────────────────────────────────────
 
 type TextPatch = Partial<
-  Pick<PlacedItem, 'text' | 'fontKey' | 'color' | 'align' | 'bold' | 'italic' | 'underline' | 'textScale'>
+  Pick<PlacedItem, 'text' | 'fontKey' | 'color' | 'align' | 'bold' | 'italic' | 'underline' | 'fontSize'>
 >;
-
-/** Lettering size steps offered by the text tool (multiplier on box-based size). */
 
 interface TextEditorModalProps {
   /** Phone: fill the editor, words on the left and styling on the right. */
   full?: boolean;
   item: PlacedItem;
   onChange: (patch: TextPatch) => void;
+  /** Switch between a line (width follows the words) and a wrapping paragraph. */
+  onParagraph: (paragraph: boolean) => void;
   onClose: () => void;
 }
 
-function TextEditorModal({ item, onChange, onClose, full }: TextEditorModalProps) {
+function TextEditorModal({ item, onChange, onParagraph, onClose, full }: TextEditorModalProps) {
   const [text, setText] = useState(item.text ?? '');
   const [pickerOpen, setPickerOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const fontKey = item.fontKey ?? JOURNAL_FONTS[0].key;
   const color = item.color ?? theme.palette.charcoal;
   const align = item.align ?? 'center';
+  const { width: winW } = useWindowDimensions();
+  /** Room for the words and the styling side by side. */
+  const sideBySide = full || winW >= 900;
+  const paragraph = !item.autoWidth;
+  const fontSize = Math.round(textFontSize(item));
+  const stepSize = (dir: 1 | -1) => {
+    const step = fontSize + dir > 40 ? 4 : fontSize + dir > 24 ? 2 : 1;
+    onChange({ fontSize: Math.max(TEXT_MIN_FONT, Math.min(TEXT_MAX_FONT, fontSize + dir * step)) });
+  };
+  const fitHint = !paragraph && item.w > PAGE_W
+    ? 'This line is wider than a page. Choose Paragraph and it will wrap for you.'
+    : paragraph && item.h > SPREAD_H - PARA_MARGIN
+      ? 'This entry is taller than the page. Make the text smaller, or carry on in a second box.'
+      : null;
 
   const input = (
         <TextInput
           style={[
             styles.textModalInput,
-            full && styles.textFullInput,
+            sideBySide ? styles.textInputSide : styles.textInputStacked,
+            full && styles.textInputPhone,
             {
               fontFamily: familyForFontKey(fontKey),
               color,
@@ -2485,11 +2592,38 @@ function TextEditorModal({ item, onChange, onClose, full }: TextEditorModalProps
               </Pressable>
             ))}
           </View>
+          <View style={styles.textCtrlGroup}>
+            <Pressable style={styles.textCtrlBtn} onPress={() => stepSize(-1)} hitSlop={4} accessibilityLabel="Smaller text">
+              <Feather name="minus" size={15} color={theme.color.fg1} />
+            </Pressable>
+            <Text style={styles.textSizeValue}>{fontSize}</Text>
+            <Pressable style={styles.textCtrlBtn} onPress={() => stepSize(1)} hitSlop={4} accessibilityLabel="Larger text">
+              <Feather name="plus" size={15} color={theme.color.fg1} />
+            </Pressable>
+          </View>
         </View>
 
-        {/* Size is set by free-transform: drag the corner handles on the page. */}
-        <Text style={styles.textSizeHint}>
-          Tip: drag the corner handles on the page to resize your text.
+        {/* Line or paragraph: whether the words wrap */}
+        <View style={styles.textCtrlGroup}>
+          {[false, true].map((p) => (
+            <Pressable
+              key={String(p)}
+              style={[styles.textModeBtn, paragraph === p && styles.textCtrlBtnActive]}
+              onPress={() => paragraph !== p && onParagraph(p)}
+              accessibilityState={{ selected: paragraph === p }}
+            >
+              <Text style={[styles.textModeLabel, paragraph === p && styles.textCtrlGlyphActive]}>
+                {p ? 'Paragraph' : 'Single line'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <Text style={[styles.textSizeHint, fitHint && styles.textFitHint]}>
+          {fitHint ??
+            (paragraph
+              ? 'Words wrap inside the box. Drag its side handles on the page to make it wider or narrower.'
+              : 'Press return to start a new line. For a longer entry, choose Paragraph.')}
         </Text>
 
         {/* Font picker */}
@@ -2553,19 +2687,24 @@ function TextEditorModal({ item, onChange, onClose, full }: TextEditorModalProps
   return (
     <View style={styles.textModalScrim}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      {full ? (
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={[
-            styles.textFullCard,
-            {
-              paddingLeft: insets.left + 24,
-              paddingRight: insets.right + 24,
-              paddingTop: insets.top + 14,
-              paddingBottom: insets.bottom + 14,
-            },
-          ]}
-        >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        pointerEvents="box-none"
+        style={
+          full
+            ? [
+                styles.textFullCard,
+                {
+                  paddingLeft: insets.left + 24,
+                  paddingRight: insets.right + 24,
+                  paddingTop: insets.top + 14,
+                  paddingBottom: insets.bottom + 14,
+                },
+              ]
+            : [styles.textModalAvoid, { paddingTop: insets.top + 12 }]
+        }
+      >
+        <View style={full ? styles.textFullInner : [styles.textModalCard, sideBySide && styles.textModalCardWide]}>
           <View style={styles.templateHeader}>
             <Text style={styles.textModalTitle}>Write something</Text>
             <Pressable style={styles.fullDone} onPress={onClose} hitSlop={8} accessibilityLabel="Done">
@@ -2573,23 +2712,18 @@ function TextEditorModal({ item, onChange, onClose, full }: TextEditorModalProps
               <Feather name="x" size={18} color={theme.palette.cream} />
             </Pressable>
           </View>
-          <View style={styles.textFullBody}>
-            <View style={{ flex: 1 }}>{input}</View>
-            <ScrollView style={styles.textFullSide} contentContainerStyle={{ gap: 10 }} keyboardShouldPersistTaps="handled">
+          <View style={[sideBySide ? styles.textBodySide : styles.textBodyStacked, full && { flex: 1 }]}>
+            {input}
+            <ScrollView
+              style={sideBySide ? styles.textFullSide : styles.textStackedControls}
+              contentContainerStyle={{ gap: 10 }}
+              keyboardShouldPersistTaps="handled"
+            >
               {controls}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
-      ) : (
-        <View style={styles.textModalCard}>
-          <Text style={styles.textModalTitle}>Write something</Text>
-          {input}
-          {controls}
-          <View style={styles.textModalActions}>
-            <Button title="Done" onPress={onClose} />
-          </View>
         </View>
-      )}
+      </KeyboardAvoidingView>
 
       <ColorPickerModal
         visible={pickerOpen}
@@ -2875,6 +3009,8 @@ export default function EditorScreen() {
   const [layerPanelOpen, setLayerPanelOpen] = useState(false);
   const [clipboard, setClipboard] = useState<PlacedItem | null>(null);
   const [textEditorId, setTextEditorId] = useState<string | null>(null);
+  /** Something changed since the text editor opened, so closing it is an undo step. */
+  const textEdited = useRef(false);
   const [tornPickerId, setTornPickerId] = useState<string | null>(null);
   const [penMode, setPenMode] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -3148,6 +3284,8 @@ export default function EditorScreen() {
                     h,
                     ...(fontSize ? { fontSize } : {}),
                     ...(x !== undefined && y !== undefined ? { x, y } : {}),
+                    // A side stretch sets where text wraps: it's a paragraph now.
+                    ...(it.kind === 'text' && x !== undefined ? { autoWidth: false } : {}),
                   }
                 : it,
             ),
@@ -3165,7 +3303,9 @@ export default function EditorScreen() {
    *
    * A width change keeps the text's anchored edge still (left-aligned text
    * grows to the right, right-aligned to the left, centred both ways), the way
-   * a line grows on paper.
+   * a line grows on paper. A paragraph's top edge stays still, so it grows
+   * down the page; while it is being written it also slides up rather than run
+   * off the bottom.
    */
   function handleTextFit(id: string, fit: { w?: number; h?: number }) {
     // Functional update: several text boxes can report at once (opening a
@@ -3176,7 +3316,23 @@ export default function EditorScreen() {
       const current = prev[pageIdx]?.items.find((it) => it.id === id);
       if (!current) return prev;
       const next = { ...current };
-      if (fit.h != null && Math.abs(current.h - fit.h) >= 1) next.h = fit.h;
+      if (fit.h != null && Math.abs(current.h - fit.h) >= 1) {
+        next.h = fit.h;
+        // Boxes from before fontSize existed derive it from their height. Pin it
+        // on the first fit, or wrapped text feeds its own height and balloons.
+        next.fontSize = textFontSize(current);
+        if (current.autoWidth === false) {
+          const rad = (current.rotate * Math.PI) / 180;
+          const grow = (fit.h - current.h) / 2;
+          next.x = current.x - grow * Math.sin(rad);
+          next.y = current.y + grow * Math.cos(rad);
+          if (id === textEditorId && Math.abs(current.rotate) < 1) {
+            const lowest = SPREAD_H - PARA_MARGIN - fit.h / 2;
+            const highest = PARA_MARGIN + fit.h / 2;
+            if (next.y > lowest) next.y = Math.max(lowest, highest);
+          }
+        }
+      }
       if (fit.w != null && Math.abs(current.w - fit.w) >= 1) {
         const w = fit.w;
         const oldL = current.x - current.w / 2;
@@ -3341,20 +3497,55 @@ export default function EditorScreen() {
     const newPages = pages.map((p, i) =>
       i === activePage - 1 ? { ...p, items: [...p.items, newItem] } : p,
     );
-    pushHistory(newPages);
+    // The undo step is recorded when the editor closes, with the words in it.
+    setPages(newPages);
     setSelectedId(newItem.id);
-    setTextEditorId(newItem.id);
+    openTextEditor(newItem.id);
     track('text_added');
   }
 
-  function updateTextItem(id: string, patch: TextPatch) {
-    const newPages = pages.map((p, i) =>
-      i === activePage - 1
-        ? { ...p, items: p.items.map((it) => (it.id === id ? { ...it, ...patch } : it)) }
-        : p,
+  // Typing updates the page live but records ONE undo step, when the editor
+  // closes. A step per letter would push everything else out of the history
+  // partway through a long entry.
+  function openTextEditor(id: string) {
+    textEdited.current = false;
+    setTextEditorId(id);
+  }
+
+  function updateTextItem(id: string, patch: Partial<PlacedItem>) {
+    textEdited.current = true;
+    fitDirty.current = true; // saves once committed
+    setPages((prev) =>
+      prev.map((p, i) =>
+        i === activePage - 1
+          ? { ...p, items: p.items.map((it) => (it.id === id ? { ...it, ...patch } : it)) }
+          : p,
+      ),
     );
-    pushHistory(newPages);
-    scheduleSave(newPages);
+  }
+
+  /** Turn a text box into a wrapping paragraph, or back into a line. */
+  function setTextParagraph(item: PlacedItem, paragraph: boolean) {
+    const size = textFontSize(item);
+    if (!paragraph) {
+      updateTextItem(item.id, {
+        autoWidth: true,
+        fontSize: size === PARA_FONT ? NEW_TEXT_FONT : size,
+      });
+      return;
+    }
+    // Sit it squarely on the page it's on (the first and last spreads have
+    // only one; the other half is the cover).
+    const onRight = activePage === 1 || (activePage !== pages.length && item.x >= PAGE_W);
+    updateTextItem(item.id, {
+      autoWidth: false,
+      // Title-sized lettering leaves room for a few words a line, so an
+      // untouched size drops to a writing size. A chosen size is kept.
+      fontSize: size === NEW_TEXT_FONT ? PARA_FONT : size,
+      align: item.align ?? 'left',
+      w: PARA_W,
+      x: onRight ? PAGE_W * 1.5 : PAGE_W / 2,
+    });
   }
 
   // ── Shapes tool ───────────────────────────────────────────────────────────
@@ -3406,15 +3597,20 @@ export default function EditorScreen() {
   }
 
   function closeTextEditor() {
+    const current = pagesRef.current;
+    const item = current[activePage - 1]?.items.find((it) => it.id === textEditorId);
     // Drop a text item that was never given any words.
-    const item = pages[activePage - 1]?.items.find((it) => it.id === textEditorId);
-    if (item && item.kind === 'text' && !(item.text ?? '').trim()) {
-      const newPages = pages.map((p, i) =>
-        i === activePage - 1 ? { ...p, items: p.items.filter((it) => it.id !== textEditorId) } : p,
-      );
-      setSelectedId(null);
-      setPages(newPages);
-    }
+    const blank = item?.kind === 'text' && !(item.text ?? '').trim();
+    const finished = blank
+      ? current.map((p, i) =>
+          i === activePage - 1 ? { ...p, items: p.items.filter((it) => it.id !== textEditorId) } : p,
+        )
+      : current;
+    if (blank) setSelectedId(null);
+    if (textEdited.current) pushHistory(finished);
+    else if (blank) setPages(finished);
+    if (textEdited.current || blank) scheduleSave(finished);
+    textEdited.current = false;
     setTextEditorId(null);
   }
 
@@ -4061,7 +4257,7 @@ export default function EditorScreen() {
                         onResizeEnd={handleResizeEnd}
                         onTextFit={handleTextFit}
                         onRotateEnd={handleRotateEnd}
-                        onRequestEdit={(id) => { setSelectedId(id); setTextEditorId(id); }}
+                        onRequestEdit={(id) => { setSelectedId(id); openTextEditor(id); }}
                       />
                     )}
                     {showExportMark && !flipState && <ExportMark />}
@@ -4093,7 +4289,7 @@ export default function EditorScreen() {
                         onDelete={handleDeleteSelected}
                         onEditText={
                           selectedItem.kind === 'text'
-                            ? () => setTextEditorId(selectedItem.id)
+                            ? () => openTextEditor(selectedItem.id)
                             : selectedItem.kind === 'shape'
                               ? () => setColorEditId(selectedItem.id)
                               : undefined
@@ -4557,6 +4753,7 @@ export default function EditorScreen() {
             full={phoneLayout}
             item={editingTextItem}
             onChange={(patch) => updateTextItem(editingTextItem.id, patch)}
+            onParagraph={(on) => setTextParagraph(editingTextItem, on)}
             onClose={closeTextEditor}
           />
         )}
@@ -6234,9 +6431,17 @@ const styles = StyleSheet.create({
     zIndex: 300,
     elevation: 20,
   },
+  /** Fills the screen above the keyboard, so the card always fits beside it. */
+  textModalAvoid: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingBottom: 12,
+  },
   textModalCard: {
-    width: 380,
-    maxWidth: '90%',
+    width: 560,
+    maxWidth: '92%',
+    flexShrink: 1,
     backgroundColor: theme.color.surface,
     borderRadius: theme.radius.lg,
     padding: 20,
@@ -6248,10 +6453,9 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: theme.color.fg1,
   },
+  textModalCardWide: { width: 860 },
   textModalInput: {
-    minHeight: 64,
-    maxHeight: 160,
-    fontSize: 24,
+    fontSize: 20,
     textAlignVertical: 'top',
     borderWidth: 1,
     borderColor: theme.palette.hairline,
@@ -6275,6 +6479,26 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     marginTop: 2,
   },
+  textFitHint: { color: theme.palette.terracotta, fontWeight: '600' },
+  textSizeValue: {
+    minWidth: 26,
+    textAlign: 'center',
+    alignSelf: 'center',
+    fontFamily: theme.font.ui,
+    fontSize: 14,
+    color: theme.color.fg1,
+  },
+  textModeBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: theme.radius.xs,
+    borderWidth: 1,
+    borderColor: theme.color.bg3,
+    backgroundColor: theme.color.bg1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textModeLabel: { fontFamily: theme.font.ui, fontSize: 13, color: theme.color.fg1 },
   textCtrlRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -6384,8 +6608,13 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     gap: 10,
   },
-  textFullBody: { flex: 1, flexDirection: 'row', gap: 18 },
-  textFullInput: { flex: 1, maxHeight: undefined },
+  textFullInner: { flex: 1, gap: 10 },
+  textBodySide: { flexDirection: 'row', gap: 18, height: 360, flexShrink: 1 },
+  textBodyStacked: { gap: 10, flexShrink: 1 },
+  textInputSide: { flex: 1 },
+  textInputStacked: { height: 280, minHeight: 80, flexShrink: 1 },
+  textInputPhone: { fontSize: 18 },
+  textStackedControls: { flexGrow: 0, flexShrink: 0 },
   textFullSide: { width: 300, flexGrow: 0 },
   fullDone: {
     flexDirection: 'row',
