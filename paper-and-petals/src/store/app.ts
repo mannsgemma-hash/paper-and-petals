@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { SHOP_CATALOGUE, FALLBACK_COLLECTIONS, ShopItem, Collection } from '../data/shop';
 import { randomCoverKey } from '../data/covers';
+import type { PageSizeKey } from '../data/pageSizes';
 import { Upload, loadUploads, persistUploads } from '../lib/uploads';
 import { loadJournals, persistJournals } from '../lib/journals';
 
@@ -14,6 +15,8 @@ export interface Journal {
   edited: string;
   /** Cover art key (see JOURNAL_COVERS); undefined falls back to leather. */
   coverKey?: string;
+  /** Page size, set when the journal is started; undefined is the original. */
+  pageSize?: PageSizeKey;
   isNew?: boolean;
 }
 
@@ -56,7 +59,7 @@ interface AppState {
   setLaunchState: (s: LaunchState) => void;
   setJournals: (journals: Journal[]) => void;
   renameJournal: (id: string, name: string) => void;
-  addJournal: (coverKey?: string) => Journal;
+  addJournal: (coverKey?: string, pageSize?: PageSizeKey) => Journal;
   setShopItems: (items: ShopItem[]) => void;
   setCollections: (collections: Collection[]) => void;
   /** Record a collection as owned (after a successful purchase). */
@@ -100,7 +103,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       void persistJournals(saveable(journals));
       return { journals };
     }),
-  addJournal: (coverKey) => {
+  addJournal: (coverKey, pageSize) => {
     const count = get().journals.filter((j) => !j.isNew).length;
     const journal: Journal = {
       id: `j-${Date.now()}`,
@@ -108,6 +111,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       items: 0,
       edited: 'just now',
       coverKey: coverKey ?? randomCoverKey(),
+      pageSize,
     };
     set((s) => {
       const rest = s.journals.filter((j) => !j.isNew);

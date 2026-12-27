@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -63,6 +63,7 @@ import { resolveUploadSource, resolveUploadUri } from '../../src/lib/uploadFiles
 import { cropPhoto, isFullCrop, keepOriginal, type CropRect } from '../../src/lib/photoCrop';
 import { PhotoCropper } from '../../src/components/PhotoCropper';
 import { fetchCatalogue } from '../../src/services/content';
+import { PAGE_SIZES, pageGeom, type PageGeom } from '../../src/data/pageSizes';
 import { loadLocalSpreads, saveLocalSpreads } from '../../src/lib/spreads';
 import { hasSeenEditorTips, loadPrefs, markEditorTipsSeen } from '../../src/lib/storage';
 import { onJournalClosed } from '../../src/lib/engagement';
@@ -75,11 +76,9 @@ import { SOUNDSCAPES, type SoundscapeId } from '../../src/lib/soundscapes';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const MAX_PAGES = 30;
-const SPREAD_W = 720;
-const SPREAD_H = 500;
+/** The open journal's page size, for everything drawn on the page. */
+const PageGeomContext = createContext<PageGeom>(PAGE_SIZES.journal);
 const MIN_VIS = 30;
-const PAGE_W = SPREAD_W / 2;
 /** Phone layout: room kept clear on each side for the floating buttons. */
 const PHONE_RAIL = 72;
 /** Phone layout: breathing room above and below the spread. */
@@ -91,8 +90,8 @@ const MIN_ITEM_SIZE = 60;
 // No practical upper bound: items may be sized larger than a page, in which
 // case the parts that fall outside the spread are clipped (spreadInner has
 // overflow: 'hidden'). The ceiling is just a sanity guard against runaway
-// gestures — twice the spread is far bigger than the visible page.
-const MAX_ITEM_SIZE = SPREAD_W * 2;
+// gestures — twice the widest spread is far bigger than the visible page.
+const MAX_ITEM_SIZE = PAGE_SIZES.journal.spreadW * 2;
 // Rotate handle sits below the selection frame: a stem, then the 26px knob.
 // The stem is long enough that a finger on the knob isn't also on the piece.
 const ROTATE_STEM = 26;
@@ -125,13 +124,14 @@ const TEXT_SIDE_AIR = 0.3;
 /** An empty or one-letter box still needs something to grab (x font size). */
 const TEXT_MIN_W = 1.2;
 /** Unconstrained width the hidden measuring copy lays out in. */
-const TEXT_MEASURE_W = SPREAD_W * 4;
+const TEXT_MEASURE_W = PAGE_SIZES.journal.spreadW * 4;
 /**
  * Paragraph text (`autoWidth: false`): the box keeps its width and the words
  * wrap inside it, growing downwards. For journal entries rather than titles.
  */
 const PARA_FONT = 18;
-const PARA_W = PAGE_W - 56;
+/** Room left beside a new paragraph, both sides together. */
+const PARA_SIDES = 56;
 /** Gap kept from the top and bottom of the page while a paragraph is written. */
 const PARA_MARGIN = 14;
 /** Narrowest a paragraph can be dragged (x font size). */
@@ -181,8 +181,8 @@ const editorTour = (r: TourRefs, phone = false): TourStep[] => {
     icon: 'book-open',
     title: 'Pages',
     body: phone
-      ? 'Your journal has many spreads — tap the page number to jump to any page or add a new one, and use the arrows to turn.'
-      : 'Your journal has many spreads — tap a page here to flip to it, and add more with the +.',
+      ? 'Your journal has many pages — tap the page number to jump to any page or add a new one, and use the arrows to turn.'
+      : 'Your journal has many pages — tap a page here to flip to it, and add more with the +.',
     targets: [r.strip],
     card: { top: 140, left: 84 },
   },
@@ -197,7 +197,7 @@ const editorTour = (r: TourRefs, phone = false): TourStep[] => {
     icon: 'rotate-ccw',
     title: phone ? 'The ••• menu' : 'Sounds, undo & share',
     body: (phone ? 'The ♪ button plays a cosy soundscape while you work. Everything else lives under •••: rename the journal, undo and redo any change,' : 'Play a cosy soundscape while you work, undo and redo any change,')
-      + ' copy and paste pieces, zoom, see your layers, and share or save a picture of your finished spread.',
+      + ' copy and paste pieces, zoom, see your layers, and share or save a picture of your finished page.',
     targets: [r.topRight],
     card: { top: 70, right: 20 },
   },
@@ -937,6 +937,7 @@ function PlacedItemView({
   const rot = useSharedValue(item.rotate);
   const itemW = useSharedValue(item.w);
   const itemH = useSharedValue(item.h);
+  const { spreadW, spreadH } = useContext(PageGeomContext);
   // Text only: the lettering size. Scaled live by the resize gestures, and
   // set from the item whenever it changes (undo, edit, reopen).
   const fontSV = useSharedValue(textFontSize(item));
@@ -962,14 +963,14 @@ function PlacedItemView({
 
   // Edge-based clamp: the item occupies [x - w/2, x + w/2]; at least MIN_VIS px
   // of it must stay inside the spread. Off the LEFT edge: x + w/2 >= MIN_VIS,
-  // so x >= MIN_VIS - w/2. Off the RIGHT edge: x - w/2 <= SPREAD_W - MIN_VIS,
-  // so x <= SPREAD_W - MIN_VIS + w/2. (Axis-aligned approximation; rotation
+  // so x >= MIN_VIS - w/2. Off the RIGHT edge: x - w/2 <= spreadW - MIN_VIS,
+  // so x <= spreadW - MIN_VIS + w/2. (Axis-aligned approximation; rotation
   // makes the exact visible-area math more complex than it is worth.)
   function clampX(x: number) {
     'worklet';
     return Math.max(
       MIN_VIS - itemW.value / 2,
-      Math.min(SPREAD_W - MIN_VIS + itemW.value / 2, x),
+      Math.min(spreadW - MIN_VIS + itemW.value / 2, x),
     );
   }
 
@@ -977,7 +978,7 @@ function PlacedItemView({
     'worklet';
     return Math.max(
       MIN_VIS - itemH.value / 2,
-      Math.min(SPREAD_H - MIN_VIS + itemH.value / 2, y),
+      Math.min(spreadH - MIN_VIS + itemH.value / 2, y),
     );
   }
 
@@ -1379,7 +1380,7 @@ function PlacedItemView({
     // edge; if that lands past the spread, pull it up by the overshoot (never
     // further than the item's own height, so it stays attached to its item).
     const knobY = ty.value + itemH.value / 2 + ROTATE_HANDLE_DIST + ROTATE_KNOB / 2;
-    const over = knobY - (SPREAD_H - 4);
+    const over = knobY - (spreadH - 4);
     const lift = over > 0 ? Math.min(over, itemH.value + ROTATE_HANDLE_DIST) : 0;
     rotateLift.value = lift;
     return { transform: [{ translateY: -lift }] };
@@ -1487,7 +1488,7 @@ function PlacedItemView({
               {item.flowerAsset ? (
                 // Shadow on the image itself so iOS shapes it to the cut-out art.
                 //
-                // The spread is laid out at SPREAD_W × SPREAD_H and magnified by
+                // The spread is laid out at spreadW × spreadH and magnified by
                 // a transform, and React Native's Image decodes at the PRE-transform
                 // size — so a page-sized paper was blown up from a small bitmap and
                 // looked soft. expo-image with downscaling off keeps the pixels it
@@ -1610,13 +1611,14 @@ function CornerHandle({
   itemH: SharedValue<number>;
   pad: number;
 }) {
+  const { spreadW, spreadH } = useContext(PageGeomContext);
   const style = useAnimatedStyle(() => {
     const cornerX = tx.value + (hx * itemW.value) / 2;
     const cornerY = ty.value + (hy * itemH.value) / 2;
     const dx =
-      cornerX < pad ? pad - cornerX : cornerX > SPREAD_W - pad ? SPREAD_W - pad - cornerX : 0;
+      cornerX < pad ? pad - cornerX : cornerX > spreadW - pad ? spreadW - pad - cornerX : 0;
     const dy =
-      cornerY < pad ? pad - cornerY : cornerY > SPREAD_H - pad ? SPREAD_H - pad - cornerY : 0;
+      cornerY < pad ? pad - cornerY : cornerY > spreadH - pad ? spreadH - pad - cornerY : 0;
     return { transform: [{ translateX: dx }, { translateY: dy }] };
   });
   return (
@@ -2410,9 +2412,10 @@ interface FlipState {
  * static base under a flip and for the faces of the turning page.
  */
 function SpreadHalf({ pages, page, side }: { pages: PageState[]; page: number; side: 'left' | 'right' }) {
+  const { pageW, spreadW, spreadH } = useContext(PageGeomContext);
   return (
-    <View style={styles.spreadHalfClip} pointerEvents="none">
-      <View style={[styles.spreadHalfShift, side === 'right' && { marginLeft: -PAGE_W }]}>
+    <View style={{ width: pageW, height: spreadH, overflow: 'hidden' }} pointerEvents="none">
+      <View style={[{ width: spreadW, height: spreadH }, side === 'right' && { marginLeft: pageW - spreadW }]}>
         <SpreadView
           pages={pages}
           activePage={page}
@@ -2446,14 +2449,15 @@ function FlipPage({
   rot: SharedValue<number>;
   children: React.ReactNode;
 }) {
+  const { pageW, spreadW, spreadH } = useContext(PageGeomContext);
   // Right half hinges on its LEFT edge; left half hinges on its RIGHT edge.
   const hinge = side === 'right' ? 1 : -1;
   const pageStyle = useAnimatedStyle(() => ({
     transform: [
       { perspective: 1200 },
-      { translateX: -hinge * (PAGE_W / 2) },
+      { translateX: -hinge * (pageW / 2) },
       { rotateY: `${rot.value}deg` },
-      { translateX: hinge * (PAGE_W / 2) },
+      { translateX: hinge * (pageW / 2) },
     ],
   }));
   const shadeStyle = useAnimatedStyle(() => ({
@@ -2463,7 +2467,11 @@ function FlipPage({
   return (
     <Animated.View
       pointerEvents="none"
-      style={[styles.flipPage, { left: side === 'right' ? PAGE_W : 0 }, pageStyle]}
+      style={[
+        styles.flipPage,
+        { width: pageW, height: spreadH, left: side === 'right' ? spreadW - pageW : 0 },
+        pageStyle,
+      ]}
     >
       {children}
       <Animated.View style={[StyleSheet.absoluteFill, styles.flipShade, shadeStyle]} />
@@ -2472,10 +2480,12 @@ function FlipPage({
 }
 
 /**
- * The two-phase page turn, shared by the editor and the reader. `setPage` is
- * called halfway through, once the turning page is edge-on.
+ * The page turn, shared by the editor and the reader. Facing pages turn in two
+ * phases, and `setPage` is called halfway through, once the turning page is
+ * edge-on. A single page has no facing side to land on, so it is one movement:
+ * forwards the page lifts away, backwards the previous one is laid on top.
  */
-function usePageFlip(page: number, setPage: (page: number) => void) {
+function usePageFlip(page: number, setPage: (page: number) => void, single: boolean) {
   const [flipState, setFlipState] = useState<FlipState | null>(null);
   const flipRot = useSharedValue(0);
 
@@ -2498,6 +2508,16 @@ function usePageFlip(page: number, setPage: (page: number) => void) {
     if (to === page || flipState) return;
     const dir: 'next' | 'prev' = to > page ? 'next' : 'prev';
     const from = page;
+    if (single) {
+      setFlipState({ dir, from, to, phase: dir === 'next' ? 'A' : 'B' });
+      flipRot.value = dir === 'next' ? 0 : -90;
+      flipRot.value = withTiming(
+        dir === 'next' ? -90 : 0,
+        { duration: FLIP_DURATION * 1.5, easing: FLIP_EASING },
+        () => runOnJS(finishFlip)(to),
+      );
+      return;
+    }
     setFlipState({ dir, from, to, phase: 'A' });
     flipRot.value = 0;
     flipRot.value = withTiming(
@@ -2515,12 +2535,25 @@ function usePageFlip(page: number, setPage: (page: number) => void) {
 
 /** A spread mid-turn: the static base with the turning page over it. */
 function FlipStage({ pages, flip, rot }: { pages: PageState[]; flip: FlipState; rot: SharedValue<number> }) {
+  const { spreadW, spreadH, single } = useContext(PageGeomContext);
+  const size = { width: spreadW, height: spreadH };
+  if (single) {
+    // Bound at the left edge: whichever page is the earlier one does the turning.
+    return (
+      <View style={size}>
+        <SpreadHalf pages={pages} page={Math.max(flip.from, flip.to)} side="right" />
+        <FlipPage side="right" rot={rot}>
+          <SpreadHalf pages={pages} page={Math.min(flip.from, flip.to)} side="right" />
+        </FlipPage>
+      </View>
+    );
+  }
   const side = (flip.dir === 'next') === (flip.phase === 'A') ? 'right' : 'left';
   return (
-    <View style={styles.flipStage}>
+    <View style={size}>
       {/* Static base: the side being revealed already shows the destination
           spread; the other keeps the current one. */}
-      <View style={styles.spreadInner}>
+      <View style={[styles.spreadInner, size]}>
         <SpreadHalf pages={pages} page={flip.dir === 'next' ? flip.from : flip.to} side="left" />
         <SpreadHalf pages={pages} page={flip.dir === 'next' ? flip.to : flip.from} side="right" />
       </View>
@@ -2564,25 +2597,32 @@ function SpreadView({
   onRotateEnd,
   onRequestEdit,
 }: SpreadViewProps) {
+  const { spreadW, spreadH, single } = useContext(PageGeomContext);
   const isFirstPage = activePage === 1;
   const isLastPage = activePage === pages.length;
   const items = pages[activePage - 1]?.items ?? [];
 
   return (
-    <View style={styles.spreadInner}>
-      {/* Left page */}
-      {isFirstPage ? (
-        <LeatherCover side="left" />
+    <View style={[styles.spreadInner, { width: spreadW, height: spreadH }]}>
+      {single ? (
+        <PaperPage pageNo={activePage} />
       ) : (
-        <PaperPage pageNo={activePage * 2 - 2} />
-      )}
-      {/* Spine shadow */}
-      <View style={styles.spineShadow} />
-      {/* Right page */}
-      {isLastPage ? (
-        <LeatherCover side="right" />
-      ) : (
-        <PaperPage pageNo={activePage * 2 - 1} />
+        <>
+          {/* Left page */}
+          {isFirstPage ? (
+            <LeatherCover side="left" />
+          ) : (
+            <PaperPage pageNo={activePage * 2 - 2} />
+          )}
+          {/* Spine shadow */}
+          <View style={styles.spineShadow} />
+          {/* Right page */}
+          {isLastPage ? (
+            <LeatherCover side="right" />
+          ) : (
+            <PaperPage pageNo={activePage * 2 - 1} />
+          )}
+        </>
       )}
       {/* Background tap-to-deselect — the lowest layer. It must NOT wrap the
           items: a parent Pressable's onPress can fire instead of (or race) a
@@ -2642,16 +2682,17 @@ function JournalReader({
   /** Called with the page that was open. */
   onClose: (page: number) => void;
 }) {
+  const { spreadW, spreadH, single } = useContext(PageGeomContext);
   const lastPage = lastFilledPage(pages);
   const isEmpty = pages.every((p) => p.items.length === 0);
   const [page, setPage] = useState(Math.min(startPage, lastPage));
-  const { flipState, flipRot, flipTo } = usePageFlip(page, setPage);
+  const { flipState, flipRot, flipTo } = usePageFlip(page, setPage, single);
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
   const areaW = area?.w ?? 0;
   const areaH = area?.h ?? 0;
   const scale = Math.max(
     0.2,
-    Math.min((areaW - READER_RAIL * 2) / SPREAD_W, (areaH - PHONE_GAP * 2) / SPREAD_H),
+    Math.min((areaW - READER_RAIL * 2) / spreadW, (areaH - PHONE_GAP * 2) / spreadH),
   );
 
   // ── Controls: shown on arrival, then out of the way ───────────────────────
@@ -2706,8 +2747,8 @@ function JournalReader({
     })
     .onUpdate((e) => {
       if (zoom.value <= 1) return;
-      panX.value = clampPan(startPanX.value + e.translationX, SPREAD_W, areaW);
-      panY.value = clampPan(startPanY.value + e.translationY, SPREAD_H, areaH);
+      panX.value = clampPan(startPanX.value + e.translationX, spreadW, areaW);
+      panY.value = clampPan(startPanY.value + e.translationY, spreadH, areaH);
     })
     .onEnd((e) => {
       if (zoom.value > 1) return;
@@ -2729,10 +2770,10 @@ function JournalReader({
       zoom.value = z;
       // Keep whatever is between the fingers under them.
       panX.value = clampPan(
-        e.focalX - areaW / 2 - (focalX.value - startPanX.value) * f, SPREAD_W, areaW,
+        e.focalX - areaW / 2 - (focalX.value - startPanX.value) * f, spreadW, areaW,
       );
       panY.value = clampPan(
-        e.focalY - areaH / 2 - (focalY.value - startPanY.value) * f, SPREAD_H, areaH,
+        e.focalY - areaH / 2 - (focalY.value - startPanY.value) * f, spreadH, areaH,
       );
     })
     .onEnd(() => {
@@ -2765,8 +2806,8 @@ function JournalReader({
       <View style={styles.readerStage} pointerEvents="none">
         {area && (
           <Animated.View style={zoomStyle}>
-            <View style={{ width: SPREAD_W * scale, height: SPREAD_H * scale, alignItems: 'center', justifyContent: 'center' }}>
-              <View style={[styles.spreadScaled, { width: SPREAD_W, height: SPREAD_H, transform: [{ scale }] }]}>
+            <View style={{ width: spreadW * scale, height: spreadH * scale, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={[styles.spreadScaled, { width: spreadW, height: spreadH, transform: [{ scale }] }]}>
                 {flipState ? (
                   <FlipStage pages={pages} flip={flipState} rot={flipRot} />
                 ) : (
@@ -2863,6 +2904,7 @@ interface TextEditorModalProps {
 function TextEditorModal({ item, onChange, onParagraph, onClose, full }: TextEditorModalProps) {
   const [text, setText] = useState(item.text ?? '');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const { pageW, spreadH } = useContext(PageGeomContext);
   const insets = useSafeAreaInsets();
   const fontKey = item.fontKey ?? JOURNAL_FONTS[0].key;
   const color = item.color ?? theme.palette.charcoal;
@@ -2876,9 +2918,9 @@ function TextEditorModal({ item, onChange, onParagraph, onClose, full }: TextEdi
     const step = fontSize + dir > 40 ? 4 : fontSize + dir > 24 ? 2 : 1;
     onChange({ fontSize: Math.max(TEXT_MIN_FONT, Math.min(TEXT_MAX_FONT, fontSize + dir * step)) });
   };
-  const fitHint = !paragraph && item.w > PAGE_W
+  const fitHint = !paragraph && item.w > pageW
     ? 'This line is wider than a page. Choose Paragraph and it will wrap for you.'
-    : paragraph && item.h > SPREAD_H - PARA_MARGIN
+    : paragraph && item.h > spreadH - PARA_MARGIN
       ? 'This entry is taller than the page. Make the text smaller, or carry on in a second box.'
       : null;
 
@@ -3286,6 +3328,10 @@ export default function EditorScreen() {
   const openedToRead = mode === 'read';
   const [reading, setReading] = useState(openedToRead);
   const journal = useAppStore((s) => s.journals.find((j) => j.id === journalId));
+  const geom = pageGeom(journal?.pageSize);
+  const { pageW, spreadW, spreadH, single, maxPages } = geom;
+  /** Where new pieces land across the page: the middle of a single one. */
+  const dropX = pageW * (single ? 0.5 : 0.7);
   const renameJournal = useAppStore((s) => s.renameJournal);
   const shopItems = useAppStore((s) => s.shopItems);
   const setShopItems = useAppStore((s) => s.setShopItems);
@@ -3440,20 +3486,20 @@ export default function EditorScreen() {
     ? phoneLayout
       ? Math.max(
           0.2,
-          Math.min((areaBox.w - PHONE_RAIL * 2) / SPREAD_W, (areaBox.h - PHONE_GAP * 2) / SPREAD_H),
+          Math.min((areaBox.w - PHONE_RAIL * 2) / spreadW, (areaBox.h - PHONE_GAP * 2) / spreadH),
         )
       : Math.max(
           0.2,
           Math.min(
-            (areaBox.w - CANVAS_PAD * 2) / SPREAD_W,
-            (areaBox.h - CANVAS_PAD * 2) / SPREAD_H,
+            (areaBox.w - CANVAS_PAD * 2) / spreadW,
+            (areaBox.h - CANVAS_PAD * 2) / spreadH,
           ) * 0.96,
         )
-    : Math.min(canvasW / SPREAD_W, canvasH / SPREAD_H) * 0.9;
+    : Math.min(canvasW / spreadW, canvasH / spreadH) * 0.9;
   const spreadScale = baseScale * zoom;
 
   // ── Page flip animation ───────────────────────────────────────────────────
-  const { flipState, flipRot, flipTo } = usePageFlip(activePage, setActivePage);
+  const { flipState, flipRot, flipTo } = usePageFlip(activePage, setActivePage, single);
 
   // ── Drawer animation ──────────────────────────────────────────────────────
   const drawerX = useSharedValue(420);
@@ -3594,8 +3640,8 @@ export default function EditorScreen() {
     if (taken.length > 0) {
       let bestGap = -1;
       for (let n = 0; n < 16; n++) {
-        const x = PAGE_W * (0.2 + Math.random() * 0.62);
-        const y = SPREAD_H * (0.18 + Math.random() * 0.64);
+        const x = pageW * (0.2 + Math.random() * 0.62);
+        const y = spreadH * (0.18 + Math.random() * 0.64);
         const gap = Math.min(...taken.map((t) => Math.hypot(t.x - x, t.y - y)));
         if (gap > bestGap) {
           bestGap = gap;
@@ -3623,8 +3669,8 @@ export default function EditorScreen() {
       tone: shopItem.tone,
       flowerAsset: shopItem.flowerAsset,
       ...nextDrawerSpot({
-        x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.4,
-        y: SPREAD_H * 0.3 + Math.random() * SPREAD_H * 0.4,
+        x: dropX + (Math.random() - 0.5) * pageW * 0.4,
+        y: spreadH * 0.3 + Math.random() * spreadH * 0.4,
       }),
       w: DEFAULT_ITEM_SIZE,
       h: DEFAULT_ITEM_SIZE,
@@ -3710,7 +3756,7 @@ export default function EditorScreen() {
           next.x = current.x - grow * Math.sin(rad);
           next.y = current.y + grow * Math.cos(rad);
           if (id === textEditorId && Math.abs(current.rotate) < 1) {
-            const lowest = SPREAD_H - PARA_MARGIN - fit.h / 2;
+            const lowest = spreadH - PARA_MARGIN - fit.h / 2;
             const highest = PARA_MARGIN + fit.h / 2;
             if (next.y > lowest) next.y = Math.max(lowest, highest);
           }
@@ -3829,8 +3875,8 @@ export default function EditorScreen() {
     const pasted: PlacedItem = {
       ...clipboard,
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      x: Math.min(clipboard.x + 24, SPREAD_W - MIN_VIS),
-      y: Math.min(clipboard.y + 24, SPREAD_H - MIN_VIS),
+      x: Math.min(clipboard.x + 24, spreadW - MIN_VIS),
+      y: Math.min(clipboard.y + 24, spreadH - MIN_VIS),
       z: maxZ + 1,
     };
     const newPages = pages.map((p, i) =>
@@ -3868,8 +3914,8 @@ export default function EditorScreen() {
       text: '',
       fontKey: JOURNAL_FONTS[0].key,
       color: theme.palette.charcoal,
-      x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.3,
-      y: SPREAD_H * 0.4 + Math.random() * SPREAD_H * 0.2,
+      x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+      y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
       w: NEW_TEXT_W,
       h: NEW_TEXT_H,
       fontSize: NEW_TEXT_FONT,
@@ -3919,15 +3965,16 @@ export default function EditorScreen() {
     }
     // Sit it squarely on the page it's on (the first and last spreads have
     // only one; the other half is the cover).
-    const onRight = activePage === 1 || (activePage !== pages.length && item.x >= PAGE_W);
+    const onRight =
+      !single && (activePage === 1 || (activePage !== pages.length && item.x >= pageW));
     updateTextItem(item.id, {
       autoWidth: false,
       // Title-sized lettering leaves room for a few words a line, so an
       // untouched size drops to a writing size. A chosen size is kept.
       fontSize: size === NEW_TEXT_FONT ? PARA_FONT : size,
       align: item.align ?? 'left',
-      w: PARA_W,
-      x: onRight ? PAGE_W * 1.5 : PAGE_W / 2,
+      w: pageW - PARA_SIDES,
+      x: onRight ? pageW * 1.5 : pageW / 2,
     });
   }
 
@@ -3946,8 +3993,8 @@ export default function EditorScreen() {
       glyph: 'square',
       tone: 'sage',
       color: shapeColor,
-      x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.3,
-      y: SPREAD_H * 0.4 + Math.random() * SPREAD_H * 0.2,
+      x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+      y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
       w,
       h,
       rotate: 0,
@@ -4087,8 +4134,8 @@ export default function EditorScreen() {
         format: 'png',
         quality: 1,
         result: 'tmpfile',
-        width: SPREAD_W * 2,
-        height: SPREAD_H * 2,
+        width: spreadW * 2,
+        height: spreadH * 2,
       });
       if (Platform.OS === 'web') {
         const a = document.createElement('a');
@@ -4098,7 +4145,7 @@ export default function EditorScreen() {
       } else if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
           mimeType: 'image/png',
-          dialogTitle: 'Share your spread',
+          dialogTitle: 'Share your page',
         });
       }
       track('spread_exported', { journalId, page: activePage, mark: withMark });
@@ -4273,8 +4320,8 @@ export default function EditorScreen() {
         glyph: 'image',
         tone: 'cream',
         flowerAsset: { uri: asset.uri },
-        x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.3,
-        y: SPREAD_H * 0.4 + Math.random() * SPREAD_H * 0.2,
+        x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+        y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
         w,
         h,
         rotate: 0,
@@ -4333,8 +4380,8 @@ export default function EditorScreen() {
       tone: 'cream',
       flowerAsset: { uri: upload.uri },
       ...nextDrawerSpot({
-        x: PAGE_W * 0.7 + (Math.random() - 0.5) * PAGE_W * 0.3,
-        y: SPREAD_H * 0.4 + Math.random() * SPREAD_H * 0.2,
+        x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+        y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
       }),
       w,
       h,
@@ -4359,7 +4406,7 @@ export default function EditorScreen() {
   }
 
   function addPage() {
-    if (pages.length >= MAX_PAGES) return;
+    if (pages.length >= maxPages) return;
     const newPages = [...pages, { items: [] }];
     pushHistory(newPages);
     scheduleSave(newPages);
@@ -4368,9 +4415,7 @@ export default function EditorScreen() {
   }
 
   async function handleDeletePage() {
-    const isCover = activePage === 1 || activePage === pages.length;
-    const contentPages = pages.length - 2; // first & last spreads carry the covers
-    if (isCover || contentPages <= 1) return;
+    if (!canDeletePage) return;
     const ok = await confirmAsync('Delete this page?', 'Items on it will be removed.');
     if (!ok) return;
     const newPages = pages.filter((_, i) => i !== activePage - 1);
@@ -4425,25 +4470,26 @@ export default function EditorScreen() {
   const canUndo = historyIdx > 0;
   const canRedo = historyIdx < history.length - 1;
   const isPhone = screenW < theme.layout.phoneBreakpoint;
-  const isCoverSpread = activePage === 1 || activePage === pages.length;
-  const canDeletePage = !isCoverSpread && pages.length - 2 > 1;
+  // The first and last spreads carry the inside covers; single pages have none.
+  const isCoverSpread = !single && (activePage === 1 || activePage === pages.length);
+  const canDeletePage = !isCoverSpread && pages.length - (single ? 0 : 2) > 1;
 
   // Wrapper sized to the ZOOMED spread so the surrounding ScrollViews know the
   // real content size; the spread is laid out at full size and scaled in place
   // around its center, which exactly fills this box.
-  const containerW = SPREAD_W * spreadScale;
+  const containerW = spreadW * spreadScale;
   // Opening sounds or layers from the phone menu tucks the menu away again.
   useEffect(() => {
     if (showSoundPanel || layerPanelOpen) setMenuOpen(false);
   }, [showSoundPanel, layerPanelOpen]);
-  const containerH = SPREAD_H * spreadScale;
+  const containerH = spreadH * spreadScale;
 
   // Toolbar position in (unscaled) container coords, from item spread coords.
   // Toolbar size used only to keep it clamped fully within the canvas.
   const TB_W = 300;
   const TB_H = 52;
   const rawLeft = selectedItem
-    ? containerW / 2 + (selectedItem.x - SPREAD_W / 2) * spreadScale - 56
+    ? containerW / 2 + (selectedItem.x - spreadW / 2) * spreadScale - 56
     : 0;
   const toolbarLeft = selectedItem
     ? Math.max(8, Math.min(rawLeft, containerW - TB_W - 8))
@@ -4452,13 +4498,13 @@ export default function EditorScreen() {
   // flip the toolbar to just below the item instead, then clamp so it never
   // sits off the bottom (or top) of the visible canvas.
   const toolbarAbove = selectedItem
-    ? containerH / 2 + (selectedItem.y - selectedItem.h / 2 - SPREAD_H / 2) * spreadScale - 56
+    ? containerH / 2 + (selectedItem.y - selectedItem.h / 2 - spreadH / 2) * spreadScale - 56
     : 0;
   // Below the piece, the rotate knob hangs first — clear it, or the toolbar
   // sits right on top of it.
   const toolbarBelow = selectedItem
     ? containerH / 2 +
-      (selectedItem.y + selectedItem.h / 2 + ROTATE_STEM + ROTATE_KNOB - SPREAD_H / 2) * spreadScale +
+      (selectedItem.y + selectedItem.h / 2 + ROTATE_STEM + ROTATE_KNOB - spreadH / 2) * spreadScale +
       12
     : 0;
   // No room above, and below would be pushed back up over the rotate knob
@@ -4466,7 +4512,7 @@ export default function EditorScreen() {
   // instead, well clear of the knob at its bottom.
   const noRoomBelow = toolbarBelow > containerH - TB_H - 8;
   const toolbarInside = selectedItem
-    ? containerH / 2 + (selectedItem.y - selectedItem.h / 2 - SPREAD_H / 2) * spreadScale + 16
+    ? containerH / 2 + (selectedItem.y - selectedItem.h / 2 - spreadH / 2) * spreadScale + 16
     : 0;
   const rawTop =
     toolbarAbove >= 4 ? toolbarAbove : noRoomBelow ? toolbarInside : toolbarBelow;
@@ -4577,6 +4623,7 @@ export default function EditorScreen() {
   );
 
   return (
+    <PageGeomContext.Provider value={geom}>
     <GestureHandlerRootView style={{ flex: 1 }}>
       {/* While reading, a swipe from the screen's edge turns the page; it must
           not also leave the journal. */}
@@ -4637,7 +4684,7 @@ export default function EditorScreen() {
                     <Text style={[styles.thumbNum, p === activePage && styles.thumbNumActive]}>
                       {p}
                     </Text>
-                    {(p === 1 || p === pages.length) && (
+                    {!single && (p === 1 || p === pages.length) && (
                       <Text style={[styles.thumbTag, p === activePage && styles.thumbNumActive]}>
                         {p === 1 ? 'FIRST' : 'LAST'}
                       </Text>
@@ -4646,13 +4693,13 @@ export default function EditorScreen() {
                 );
               })}
               <Pressable
-                style={[styles.thumbAdd, pages.length >= MAX_PAGES && styles.dimmed]}
+                style={[styles.thumbAdd, pages.length >= maxPages && styles.dimmed]}
                 onPress={addPage}
-                disabled={pages.length >= MAX_PAGES}
+                disabled={pages.length >= maxPages}
               >
                 <Feather name="plus" size={18} color={theme.color.fg2} />
                 <Text style={styles.thumbCount}>
-                  {pages.length}/{MAX_PAGES}
+                  {pages.length}/{maxPages}
                 </Text>
               </Pressable>
             </ScrollView>
@@ -4692,7 +4739,7 @@ export default function EditorScreen() {
                     collapsable={false}
                     style={[
                       styles.spreadScaled,
-                      { width: SPREAD_W, height: SPREAD_H, transform: [{ scale: spreadScale }] },
+                      { width: spreadW, height: spreadH, transform: [{ scale: spreadScale }] },
                     ]}
                   >
                     {flipState ? (
@@ -4875,9 +4922,9 @@ export default function EditorScreen() {
                         );
                       })}
                       <Pressable
-                        style={[styles.phonePickerChip, styles.phonePickerAdd, pages.length >= MAX_PAGES && styles.dimmed]}
+                        style={[styles.phonePickerChip, styles.phonePickerAdd, pages.length >= maxPages && styles.dimmed]}
                         onPress={() => { setPagePickerOpen(false); addPage(); }}
-                        disabled={pages.length >= MAX_PAGES}
+                        disabled={pages.length >= maxPages}
                         accessibilityLabel="Add a page"
                       >
                         <Feather name="plus" size={16} color={theme.color.fg2} />
@@ -5526,6 +5573,7 @@ export default function EditorScreen() {
         )}
       </Screen>
     </GestureHandlerRootView>
+    </PageGeomContext.Provider>
   );
 }
 
@@ -6044,15 +6092,13 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   spreadInner: {
-    width: SPREAD_W,
-    height: SPREAD_H,
     flexDirection: 'row',
     borderRadius: theme.radius.sm,
     overflow: 'hidden',
   },
 
   // Pages
-  page: { flex: 1, height: SPREAD_H, overflow: 'hidden', position: 'relative' },
+  page: { flex: 1, overflow: 'hidden', position: 'relative' },
   pageLeft: {},
   pageRight: {},
   paper: { backgroundColor: '#F6EEDD' },
@@ -6168,24 +6214,9 @@ const styles = StyleSheet.create({
   },
 
   // Page flip
-  flipStage: {
-    width: SPREAD_W,
-    height: SPREAD_H,
-  },
-  spreadHalfClip: {
-    width: PAGE_W,
-    height: SPREAD_H,
-    overflow: 'hidden',
-  },
-  spreadHalfShift: {
-    width: SPREAD_W,
-    height: SPREAD_H,
-  },
   flipPage: {
     position: 'absolute',
     top: 0,
-    width: PAGE_W,
-    height: SPREAD_H,
     backfaceVisibility: 'hidden',
     zIndex: 10,
     ...theme.shadow.card,

@@ -18,6 +18,7 @@ import { Wordmark } from '../../src/components/Wordmark';
 import { theme } from '../../src/theme/theme';
 import { useAppStore, type Journal } from '../../src/store/app';
 import { JOURNAL_COVERS, coverSource } from '../../src/data/covers';
+import type { PageSizeKey } from '../../src/data/pageSizes';
 import { promptOfTheDay } from '../../src/data/prompts';
 import { screen, track } from '../../src/lib/analytics';
 import { hasSeenHomeTour, markHomeTourSeen } from '../../src/lib/storage';
@@ -128,7 +129,7 @@ export default function HomeScreen() {
   const openJournal = (j: Journal) => {
     if (Math.abs(dragState.current.lastDX) > 5) return; // swipe, not tap
     if (j.isNew) {
-      // Choosing the cover first, then create + open the journal.
+      // Choosing the page size and cover first, then create + open the journal.
       setPickingCover(true);
     } else {
       track('journal_opened', { journalId: j.id });
@@ -141,9 +142,10 @@ export default function HomeScreen() {
     router.push(`/editor/${j.id}?mode=read`);
   };
 
-  const createWithCover = (coverKey: string) => {
+  const createWithCover = (coverKey: string, pageSize: PageSizeKey) => {
     setPickingCover(false);
-    const created = addJournal(coverKey);
+    const created = addJournal(coverKey, pageSize);
+    track('journal_created', { journalId: created.id, pageSize });
     track('journal_opened', { journalId: created.id });
     router.push(`/editor/${created.id}`);
   };
@@ -427,29 +429,68 @@ function JournalCover({ journal, active }: { journal: Journal; active: boolean }
 
 // ─── CoverPicker ──────────────────────────────────────────────────────────────
 
-/** Modal grid of cover art shown when starting a new journal. */
+const SIZE_CHOICES: { key: PageSizeKey; label: string; hint: string }[] = [
+  { key: 'journal', label: 'Junk journal', hint: 'Two tall pages, side by side' },
+  { key: 'square', label: 'Scrapbook', hint: 'One square page at a time' },
+];
+
+/** Page size and cover art, shown when starting a new journal. */
 function CoverPicker({
   onPick,
   onClose,
 }: {
-  onPick: (key: string) => void;
+  onPick: (key: string, pageSize: PageSizeKey) => void;
   onClose: () => void;
 }) {
+  const [size, setSize] = useState<PageSizeKey>('journal');
   return (
     <View style={styles.pickerScrim}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       <View style={styles.pickerCard}>
-        <Text style={styles.pickerTitle}>Choose a cover</Text>
-        <Text style={styles.pickerSub}>Pick the front for your new journal.</Text>
-        <ScrollView contentContainerStyle={styles.pickerGrid}>
-          {JOURNAL_COVERS.map((c) => (
-            <Pressable key={c.key} style={styles.pickerItem} onPress={() => onPick(c.key)}>
-              <View style={styles.pickerThumb}>
-                <Image source={c.source} style={styles.pickerThumbImg} resizeMode="contain" />
-              </View>
-              <Text style={styles.pickerLabel} numberOfLines={1}>{c.label}</Text>
-            </Pressable>
-          ))}
+        <ScrollView>
+          <Text style={styles.pickerTitle}>Choose a page size</Text>
+          <View style={styles.sizeRow}>
+            {SIZE_CHOICES.map((c) => {
+              const on = c.key === size;
+              return (
+                <Pressable
+                  key={c.key}
+                  style={[styles.sizeTile, on && styles.sizeTileOn]}
+                  onPress={() => setSize(c.key)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: on }}
+                  accessibilityLabel={`${c.label}. ${c.hint}`}
+                >
+                  <View style={styles.sizeIcon}>
+                    {c.key === 'journal' ? (
+                      <>
+                        <View style={[styles.sizePage, { width: 23 }]} />
+                        <View style={[styles.sizePage, { width: 23, borderLeftWidth: 0 }]} />
+                      </>
+                    ) : (
+                      <View style={[styles.sizePage, { width: 32 }]} />
+                    )}
+                  </View>
+                  <View style={styles.sizeText}>
+                    <Text style={styles.sizeLabel}>{c.label}</Text>
+                    <Text style={styles.sizeHint}>{c.hint}</Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.pickerTitle}>Choose a cover</Text>
+          <Text style={styles.pickerSub}>Tap one to start your new journal.</Text>
+          <View style={styles.pickerGrid}>
+            {JOURNAL_COVERS.map((c) => (
+              <Pressable key={c.key} style={styles.pickerItem} onPress={() => onPick(c.key, size)}>
+                <View style={styles.pickerThumb}>
+                  <Image source={c.source} style={styles.pickerThumbImg} resizeMode="contain" />
+                </View>
+                <Text style={styles.pickerLabel} numberOfLines={1}>{c.label}</Text>
+              </Pressable>
+            ))}
+          </View>
         </ScrollView>
         <Pressable style={styles.pickerCancel} onPress={onClose}>
           <Text style={styles.pickerCancelText}>Cancel</Text>
@@ -731,6 +772,47 @@ const styles = StyleSheet.create({
     color: theme.color.fg3,
     marginTop: 2,
     marginBottom: 14,
+  },
+  sizeRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 10,
+    marginBottom: 18,
+  },
+  sizeTile: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: theme.radius.sm,
+    borderWidth: 2,
+    borderColor: theme.palette.hairline,
+  },
+  sizeTileOn: {
+    borderColor: theme.palette.forest,
+    backgroundColor: theme.color.bg1,
+  },
+  sizeIcon: { width: 48, flexDirection: 'row', justifyContent: 'center' },
+  sizePage: {
+    height: 32,
+    backgroundColor: '#F6EEDD',
+    borderWidth: 1.5,
+    borderColor: theme.palette.forest,
+  },
+  sizeText: { flexGrow: 1, flexShrink: 1, flexBasis: 90 },
+  sizeLabel: {
+    fontFamily: theme.font.ui,
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.color.fg1,
+  },
+  sizeHint: {
+    fontFamily: theme.font.ui,
+    fontSize: 12,
+    color: theme.color.fg3,
+    marginTop: 1,
   },
   pickerGrid: {
     flexDirection: 'row',
