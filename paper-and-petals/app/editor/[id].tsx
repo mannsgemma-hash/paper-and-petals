@@ -3731,6 +3731,7 @@ export default function EditorScreen() {
     const idx = historyIdx - 1;
     setHistoryIdx(idx);
     setPages(history[idx]);
+    scheduleSave(history[idx]);
   }
 
   function redo() {
@@ -3738,6 +3739,7 @@ export default function EditorScreen() {
     const idx = historyIdx + 1;
     setHistoryIdx(idx);
     setPages(history[idx]);
+    scheduleSave(history[idx]);
   }
 
   // ── Item placement ────────────────────────────────────────────────────────
