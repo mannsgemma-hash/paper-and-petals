@@ -69,6 +69,7 @@ import { hasSeenEditorTips, loadPrefs, markEditorTipsSeen } from '../../src/lib/
 import { onJournalClosed } from '../../src/lib/engagement';
 import { Tour, type TourStep } from '../../src/components/Tour';
 import { screen, track } from '../../src/lib/analytics';
+import { logFirstPage } from '../../src/lib/metaAds';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -3721,6 +3722,7 @@ export default function EditorScreen() {
 
   function scheduleSave(pgs: PageState[]) {
     if (!loadedRef.current) return;
+    if (pgs.some((p) => p.items.length > 0)) logFirstPage();
     if (saveTimeout.current) clearTimeout(saveTimeout.current);
     saveTimeout.current = setTimeout(() => {
       saveLocalSpreads(journalId, pgs);

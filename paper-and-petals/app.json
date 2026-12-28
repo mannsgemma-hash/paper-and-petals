@@ -56,6 +56,22 @@
         {
           "photosPermission": "Paper & Petals needs access to your photos so you can add your own pictures to your journals."
         }
+      ],
+      [
+        "react-native-fbsdk-next",
+        {
+          "appID": "1546247563980565",
+          "clientToken": "7806427532db6806a44b94cd34103768",
+          "displayName": "Paper & Petals Scrapbook",
+          "autoLogAppEventsEnabled": true,
+          "advertiserIDCollectionEnabled": true
+        }
+      ],
+      [
+        "expo-tracking-transparency",
+        {
+          "userTrackingPermission": "This helps us see which of our ads bring people to Paper & Petals. Your journals and photos are never shared."
+        }
       ]
     ],
     "extra": {

@@ -21,6 +21,7 @@ import { coverSource, coversFor } from '../../src/data/covers';
 import type { PageSizeKey } from '../../src/data/pageSizes';
 import { promptOfTheDay } from '../../src/data/prompts';
 import { screen, track } from '../../src/lib/analytics';
+import { askToTrack, logFirstJournal } from '../../src/lib/metaAds';
 import { hasSeenHomeTour, markHomeTourSeen } from '../../src/lib/storage';
 import { Tour, type TourStep } from '../../src/components/Tour';
 
@@ -91,6 +92,9 @@ export default function HomeScreen() {
 
   useEffect(() => {
     screen('Home');
+    // New people were asked on the way out of Welcome; this reaches everyone who
+    // already had the app.
+    askToTrack();
   }, []);
 
   // First-open tour — shown once, then remembered.
@@ -157,6 +161,7 @@ export default function HomeScreen() {
     setPickingCover(false);
     const created = addJournal(coverKey, pageSize);
     track('journal_created', { journalId: created.id, pageSize });
+    logFirstJournal();
     track('journal_opened', { journalId: created.id });
     router.push(`/editor/${created.id}`);
   };

@@ -1,4 +1,5 @@
 // Wraps PostHog with graceful fallback for web/Expo Go
+import { setMetaEnabled } from './metaAds'
 import { loadPrefs } from './storage'
 
 let PostHog: any = null
@@ -26,9 +27,13 @@ export async function initAnalytics() {
   setAnalyticsEnabled(analytics)
 }
 
-/** Settings → "Anonymous usage analytics". Stops events and error reports alike. */
+/**
+ * Settings → "Usage analytics & ad measurement". Stops events, error reports and
+ * Meta's ad measurement alike.
+ */
 export function setAnalyticsEnabled(on: boolean) {
   enabled = on
+  setMetaEnabled(on)
   if (on) {
     ensureClient()
     try { Promise.resolve(client?.optIn?.()).catch(() => {}) } catch {}
