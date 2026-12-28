@@ -76,6 +76,7 @@ import { SOUNDSCAPES, type SoundscapeId } from '../../src/lib/soundscapes';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
+const MAX_PAGES = 30;
 /** The open journal's page size, for everything drawn on the page. */
 const PageGeomContext = createContext<PageGeom>(PAGE_SIZES.journal);
 const MIN_VIS = 30;
@@ -90,7 +91,7 @@ const MIN_ITEM_SIZE = 60;
 // No practical upper bound: items may be sized larger than a page, in which
 // case the parts that fall outside the spread are clipped (spreadInner has
 // overflow: 'hidden'). The ceiling is just a sanity guard against runaway
-// gestures — twice the widest spread is far bigger than the visible page.
+// gestures, well past the widest spread.
 const MAX_ITEM_SIZE = PAGE_SIZES.journal.spreadW * 2;
 // Rotate handle sits below the selection frame: a stem, then the 26px knob.
 // The stem is long enough that a finger on the knob isn't also on the piece.
@@ -181,8 +182,8 @@ const editorTour = (r: TourRefs, phone = false): TourStep[] => {
     icon: 'book-open',
     title: 'Pages',
     body: phone
-      ? 'Your journal has many pages — tap the page number to jump to any page or add a new one, and use the arrows to turn.'
-      : 'Your journal has many pages — tap a page here to flip to it, and add more with the +.',
+      ? 'Your journal has many spreads — tap the page number to jump to any page or add a new one, and use the arrows to turn.'
+      : 'Your journal has many spreads — tap a page here to flip to it, and add more with the +.',
     targets: [r.strip],
     card: { top: 140, left: 84 },
   },
@@ -197,7 +198,7 @@ const editorTour = (r: TourRefs, phone = false): TourStep[] => {
     icon: 'rotate-ccw',
     title: phone ? 'The ••• menu' : 'Sounds, undo & share',
     body: (phone ? 'The ♪ button plays a cosy soundscape while you work. Everything else lives under •••: rename the journal, undo and redo any change,' : 'Play a cosy soundscape while you work, undo and redo any change,')
-      + ' copy and paste pieces, zoom, see your layers, and share or save a picture of your finished page.',
+      + ' copy and paste pieces, zoom, see your layers, and share or save a picture of your finished spread.',
     targets: [r.topRight],
     card: { top: 70, right: 20 },
   },
@@ -2480,12 +2481,10 @@ function FlipPage({
 }
 
 /**
- * The page turn, shared by the editor and the reader. Facing pages turn in two
- * phases, and `setPage` is called halfway through, once the turning page is
- * edge-on. A single page has no facing side to land on, so it is one movement:
- * forwards the page lifts away, backwards the previous one is laid on top.
+ * The two-phase page turn, shared by the editor and the reader. `setPage` is
+ * called halfway through, once the turning page is edge-on.
  */
-function usePageFlip(page: number, setPage: (page: number) => void, single: boolean) {
+function usePageFlip(page: number, setPage: (page: number) => void) {
   const [flipState, setFlipState] = useState<FlipState | null>(null);
   const flipRot = useSharedValue(0);
 
@@ -2508,16 +2507,6 @@ function usePageFlip(page: number, setPage: (page: number) => void, single: bool
     if (to === page || flipState) return;
     const dir: 'next' | 'prev' = to > page ? 'next' : 'prev';
     const from = page;
-    if (single) {
-      setFlipState({ dir, from, to, phase: dir === 'next' ? 'A' : 'B' });
-      flipRot.value = dir === 'next' ? 0 : -90;
-      flipRot.value = withTiming(
-        dir === 'next' ? -90 : 0,
-        { duration: FLIP_DURATION * 1.5, easing: FLIP_EASING },
-        () => runOnJS(finishFlip)(to),
-      );
-      return;
-    }
     setFlipState({ dir, from, to, phase: 'A' });
     flipRot.value = 0;
     flipRot.value = withTiming(
@@ -2535,19 +2524,8 @@ function usePageFlip(page: number, setPage: (page: number) => void, single: bool
 
 /** A spread mid-turn: the static base with the turning page over it. */
 function FlipStage({ pages, flip, rot }: { pages: PageState[]; flip: FlipState; rot: SharedValue<number> }) {
-  const { spreadW, spreadH, single } = useContext(PageGeomContext);
+  const { spreadW, spreadH } = useContext(PageGeomContext);
   const size = { width: spreadW, height: spreadH };
-  if (single) {
-    // Bound at the left edge: whichever page is the earlier one does the turning.
-    return (
-      <View style={size}>
-        <SpreadHalf pages={pages} page={Math.max(flip.from, flip.to)} side="right" />
-        <FlipPage side="right" rot={rot}>
-          <SpreadHalf pages={pages} page={Math.min(flip.from, flip.to)} side="right" />
-        </FlipPage>
-      </View>
-    );
-  }
   const side = (flip.dir === 'next') === (flip.phase === 'A') ? 'right' : 'left';
   return (
     <View style={size}>
@@ -2597,32 +2575,26 @@ function SpreadView({
   onRotateEnd,
   onRequestEdit,
 }: SpreadViewProps) {
-  const { spreadW, spreadH, single } = useContext(PageGeomContext);
+  const { spreadW, spreadH } = useContext(PageGeomContext);
   const isFirstPage = activePage === 1;
   const isLastPage = activePage === pages.length;
   const items = pages[activePage - 1]?.items ?? [];
 
   return (
     <View style={[styles.spreadInner, { width: spreadW, height: spreadH }]}>
-      {single ? (
-        <PaperPage pageNo={activePage} />
+      {/* Left page */}
+      {isFirstPage ? (
+        <LeatherCover side="left" />
       ) : (
-        <>
-          {/* Left page */}
-          {isFirstPage ? (
-            <LeatherCover side="left" />
-          ) : (
-            <PaperPage pageNo={activePage * 2 - 2} />
-          )}
-          {/* Spine shadow */}
-          <View style={styles.spineShadow} />
-          {/* Right page */}
-          {isLastPage ? (
-            <LeatherCover side="right" />
-          ) : (
-            <PaperPage pageNo={activePage * 2 - 1} />
-          )}
-        </>
+        <PaperPage pageNo={activePage * 2 - 2} />
+      )}
+      {/* Spine shadow */}
+      <View style={styles.spineShadow} />
+      {/* Right page */}
+      {isLastPage ? (
+        <LeatherCover side="right" />
+      ) : (
+        <PaperPage pageNo={activePage * 2 - 1} />
       )}
       {/* Background tap-to-deselect — the lowest layer. It must NOT wrap the
           items: a parent Pressable's onPress can fire instead of (or race) a
@@ -2682,11 +2654,11 @@ function JournalReader({
   /** Called with the page that was open. */
   onClose: (page: number) => void;
 }) {
-  const { spreadW, spreadH, single } = useContext(PageGeomContext);
+  const { spreadW, spreadH } = useContext(PageGeomContext);
   const lastPage = lastFilledPage(pages);
   const isEmpty = pages.every((p) => p.items.length === 0);
   const [page, setPage] = useState(Math.min(startPage, lastPage));
-  const { flipState, flipRot, flipTo } = usePageFlip(page, setPage, single);
+  const { flipState, flipRot, flipTo } = usePageFlip(page, setPage);
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
   const areaW = area?.w ?? 0;
   const areaH = area?.h ?? 0;
@@ -3329,9 +3301,7 @@ export default function EditorScreen() {
   const [reading, setReading] = useState(openedToRead);
   const journal = useAppStore((s) => s.journals.find((j) => j.id === journalId));
   const geom = pageGeom(journal?.pageSize);
-  const { pageW, spreadW, spreadH, single, maxPages } = geom;
-  /** Where new pieces land across the page: the middle of a single one. */
-  const dropX = pageW * (single ? 0.5 : 0.7);
+  const { pageW, spreadW, spreadH } = geom;
   const renameJournal = useAppStore((s) => s.renameJournal);
   const shopItems = useAppStore((s) => s.shopItems);
   const setShopItems = useAppStore((s) => s.setShopItems);
@@ -3499,7 +3469,7 @@ export default function EditorScreen() {
   const spreadScale = baseScale * zoom;
 
   // ── Page flip animation ───────────────────────────────────────────────────
-  const { flipState, flipRot, flipTo } = usePageFlip(activePage, setActivePage, single);
+  const { flipState, flipRot, flipTo } = usePageFlip(activePage, setActivePage);
 
   // ── Drawer animation ──────────────────────────────────────────────────────
   const drawerX = useSharedValue(420);
@@ -3669,7 +3639,7 @@ export default function EditorScreen() {
       tone: shopItem.tone,
       flowerAsset: shopItem.flowerAsset,
       ...nextDrawerSpot({
-        x: dropX + (Math.random() - 0.5) * pageW * 0.4,
+        x: pageW * 0.7 + (Math.random() - 0.5) * pageW * 0.4,
         y: spreadH * 0.3 + Math.random() * spreadH * 0.4,
       }),
       w: DEFAULT_ITEM_SIZE,
@@ -3914,7 +3884,7 @@ export default function EditorScreen() {
       text: '',
       fontKey: JOURNAL_FONTS[0].key,
       color: theme.palette.charcoal,
-      x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+      x: pageW * 0.7 + (Math.random() - 0.5) * pageW * 0.3,
       y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
       w: NEW_TEXT_W,
       h: NEW_TEXT_H,
@@ -3965,8 +3935,7 @@ export default function EditorScreen() {
     }
     // Sit it squarely on the page it's on (the first and last spreads have
     // only one; the other half is the cover).
-    const onRight =
-      !single && (activePage === 1 || (activePage !== pages.length && item.x >= pageW));
+    const onRight = activePage === 1 || (activePage !== pages.length && item.x >= pageW);
     updateTextItem(item.id, {
       autoWidth: false,
       // Title-sized lettering leaves room for a few words a line, so an
@@ -3993,7 +3962,7 @@ export default function EditorScreen() {
       glyph: 'square',
       tone: 'sage',
       color: shapeColor,
-      x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+      x: pageW * 0.7 + (Math.random() - 0.5) * pageW * 0.3,
       y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
       w,
       h,
@@ -4145,7 +4114,7 @@ export default function EditorScreen() {
       } else if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
           mimeType: 'image/png',
-          dialogTitle: 'Share your page',
+          dialogTitle: 'Share your spread',
         });
       }
       track('spread_exported', { journalId, page: activePage, mark: withMark });
@@ -4320,7 +4289,7 @@ export default function EditorScreen() {
         glyph: 'image',
         tone: 'cream',
         flowerAsset: { uri: asset.uri },
-        x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+        x: pageW * 0.7 + (Math.random() - 0.5) * pageW * 0.3,
         y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
         w,
         h,
@@ -4380,7 +4349,7 @@ export default function EditorScreen() {
       tone: 'cream',
       flowerAsset: { uri: upload.uri },
       ...nextDrawerSpot({
-        x: dropX + (Math.random() - 0.5) * pageW * 0.3,
+        x: pageW * 0.7 + (Math.random() - 0.5) * pageW * 0.3,
         y: spreadH * 0.4 + Math.random() * spreadH * 0.2,
       }),
       w,
@@ -4406,7 +4375,7 @@ export default function EditorScreen() {
   }
 
   function addPage() {
-    if (pages.length >= maxPages) return;
+    if (pages.length >= MAX_PAGES) return;
     const newPages = [...pages, { items: [] }];
     pushHistory(newPages);
     scheduleSave(newPages);
@@ -4470,9 +4439,8 @@ export default function EditorScreen() {
   const canUndo = historyIdx > 0;
   const canRedo = historyIdx < history.length - 1;
   const isPhone = screenW < theme.layout.phoneBreakpoint;
-  // The first and last spreads carry the inside covers; single pages have none.
-  const isCoverSpread = !single && (activePage === 1 || activePage === pages.length);
-  const canDeletePage = !isCoverSpread && pages.length - (single ? 0 : 2) > 1;
+  const isCoverSpread = activePage === 1 || activePage === pages.length;
+  const canDeletePage = !isCoverSpread && pages.length - 2 > 1; // first & last spreads carry the covers
 
   // Wrapper sized to the ZOOMED spread so the surrounding ScrollViews know the
   // real content size; the spread is laid out at full size and scaled in place
@@ -4684,7 +4652,7 @@ export default function EditorScreen() {
                     <Text style={[styles.thumbNum, p === activePage && styles.thumbNumActive]}>
                       {p}
                     </Text>
-                    {!single && (p === 1 || p === pages.length) && (
+                    {(p === 1 || p === pages.length) && (
                       <Text style={[styles.thumbTag, p === activePage && styles.thumbNumActive]}>
                         {p === 1 ? 'FIRST' : 'LAST'}
                       </Text>
@@ -4693,13 +4661,13 @@ export default function EditorScreen() {
                 );
               })}
               <Pressable
-                style={[styles.thumbAdd, pages.length >= maxPages && styles.dimmed]}
+                style={[styles.thumbAdd, pages.length >= MAX_PAGES && styles.dimmed]}
                 onPress={addPage}
-                disabled={pages.length >= maxPages}
+                disabled={pages.length >= MAX_PAGES}
               >
                 <Feather name="plus" size={18} color={theme.color.fg2} />
                 <Text style={styles.thumbCount}>
-                  {pages.length}/{maxPages}
+                  {pages.length}/{MAX_PAGES}
                 </Text>
               </Pressable>
             </ScrollView>
@@ -4922,9 +4890,9 @@ export default function EditorScreen() {
                         );
                       })}
                       <Pressable
-                        style={[styles.phonePickerChip, styles.phonePickerAdd, pages.length >= maxPages && styles.dimmed]}
+                        style={[styles.phonePickerChip, styles.phonePickerAdd, pages.length >= MAX_PAGES && styles.dimmed]}
                         onPress={() => { setPagePickerOpen(false); addPage(); }}
-                        disabled={pages.length >= maxPages}
+                        disabled={pages.length >= MAX_PAGES}
                         accessibilityLabel="Add a page"
                       >
                         <Feather name="plus" size={16} color={theme.color.fg2} />

@@ -430,8 +430,8 @@ function JournalCover({ journal, active }: { journal: Journal; active: boolean }
 // ─── CoverPicker ──────────────────────────────────────────────────────────────
 
 const SIZE_CHOICES: { key: PageSizeKey; label: string; hint: string }[] = [
-  { key: 'journal', label: 'Junk journal', hint: 'Two tall pages, side by side' },
-  { key: 'square', label: 'Scrapbook', hint: 'One square page at a time' },
+  { key: 'journal', label: 'Junk journal', hint: 'Two tall pages' },
+  { key: 'square', label: 'Scrapbook', hint: 'Two square pages' },
 ];
 
 /** Page size and cover art, shown when starting a new journal. */
@@ -443,13 +443,15 @@ function CoverPicker({
   onClose: () => void;
 }) {
   const [size, setSize] = useState<PageSizeKey>('journal');
+  // iPhone on its side: use what height there is, so the covers show too.
+  const compact = useWindowDimensions().height < 560;
   return (
     <View style={styles.pickerScrim}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      <View style={styles.pickerCard}>
+      <View style={[styles.pickerCard, compact && styles.pickerCardCompact]}>
         <ScrollView>
           <Text style={styles.pickerTitle}>Choose a page size</Text>
-          <View style={styles.sizeRow}>
+          <View style={[styles.sizeRow, compact && { marginBottom: 10 }]}>
             {SIZE_CHOICES.map((c) => {
               const on = c.key === size;
               return (
@@ -468,7 +470,10 @@ function CoverPicker({
                         <View style={[styles.sizePage, { width: 23, borderLeftWidth: 0 }]} />
                       </>
                     ) : (
-                      <View style={[styles.sizePage, { width: 32 }]} />
+                      <>
+                        <View style={[styles.sizePage, { width: 32 }]} />
+                        <View style={[styles.sizePage, { width: 32, borderLeftWidth: 0 }]} />
+                      </>
                     )}
                   </View>
                   <View style={styles.sizeText}>
@@ -480,7 +485,7 @@ function CoverPicker({
             })}
           </View>
           <Text style={styles.pickerTitle}>Choose a cover</Text>
-          <Text style={styles.pickerSub}>Tap one to start your new journal.</Text>
+          <Text style={[styles.pickerSub, compact && { marginBottom: 8 }]}>Tap one to start your new journal.</Text>
           <View style={styles.pickerGrid}>
             {JOURNAL_COVERS.map((c) => (
               <Pressable key={c.key} style={styles.pickerItem} onPress={() => onPick(c.key, size)}>
@@ -761,6 +766,7 @@ const styles = StyleSheet.create({
     padding: 20,
     ...theme.shadow.lift,
   },
+  pickerCardCompact: { maxHeight: '96%', paddingVertical: 12 },
   pickerTitle: {
     fontFamily: theme.font.display,
     fontSize: 22,
@@ -794,7 +800,7 @@ const styles = StyleSheet.create({
     borderColor: theme.palette.forest,
     backgroundColor: theme.color.bg1,
   },
-  sizeIcon: { width: 48, flexDirection: 'row', justifyContent: 'center' },
+  sizeIcon: { width: 64, flexDirection: 'row', justifyContent: 'center' },
   sizePage: {
     height: 32,
     backgroundColor: '#F6EEDD',
