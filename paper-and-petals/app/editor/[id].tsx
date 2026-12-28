@@ -1911,8 +1911,41 @@ function AddedBadge({ count }: { count: number }) {
   );
 }
 
+/** Feather's heart, drawn here because the icon font has no filled version. */
+const HEART_PATH =
+  'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z';
+
+/** The heart on a drawer tile: filled once the piece is a favourite. */
+function TileHeart({ itemId, name }: { itemId: string; name: string }) {
+  const on = useAppStore((s) => s.favouriteItemIds.includes(itemId));
+  const toggleFavourite = useAppStore((s) => s.toggleFavourite);
+  return (
+    <Pressable
+      style={styles.tileHeart}
+      onPress={() => {
+        track(on ? 'item_unfavourited' : 'item_favourited');
+        toggleFavourite(itemId);
+      }}
+      hitSlop={{ top: 4, left: 4, right: 3, bottom: 3 }}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      accessibilityLabel={on ? `Remove ${name} from favourites` : `Add ${name} to favourites`}
+    >
+      <Svg width={14} height={14} viewBox="0 0 24 24">
+        <SvgPath
+          d={HEART_PATH}
+          fill={on ? theme.palette.terracotta : 'none'}
+          stroke={on ? theme.palette.terracotta : theme.color.fg3}
+          strokeWidth={2.2}
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </Pressable>
+  );
+}
+
 /** The drawer's search box. Above the grid on iPad, in the header on a phone. */
-function DrawerSearch({ query, setQuery, style }: { query: string; setQuery: (q: string) => void; style?: object }) {
+function DrawerSearch({ query, setQuery, favourites, style }: { query: string; setQuery: (q: string) => void; favourites: boolean; style?: object }) {
   return (
     <View style={[styles.drawerSearch, style]}>
       <Feather name="search" size={16} color={theme.color.fg3} />
@@ -1920,7 +1953,7 @@ function DrawerSearch({ query, setQuery, style }: { query: string; setQuery: (q:
         style={styles.drawerSearchInput}
         value={query}
         onChangeText={setQuery}
-        placeholder="Search your collection…"
+        placeholder={favourites ? 'Search your favourites…' : 'Search your collection…'}
         placeholderTextColor={theme.color.fg4}
       />
       {query.length > 0 && (
@@ -1934,6 +1967,15 @@ function DrawerSearch({ query, setQuery, style }: { query: string; setQuery: (q:
 
 /** The virtual tab id for My Uploads — kept out of the shop categories. */
 const UPLOADS_CAT = 'uploads';
+
+/** Virtual tab for hearted pieces. First on the rail, so it never needs a scroll. */
+const FAVOURITES_CAT = 'favourites';
+
+/** The rail's upper group: favourites, then the shop categories. */
+const RAIL_TABS: { id: string; label: string; icon: React.ComponentProps<typeof Feather>['name'] }[] = [
+  { id: FAVOURITES_CAT, label: 'Favourites', icon: 'heart' },
+  ...EDITOR_CATEGORIES,
+];
 
 /** Virtual tab for browsing by collection rather than by category. */
 const COLLECTIONS_CAT = 'collections';
@@ -1964,6 +2006,8 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
   const removeUpload = useAppStore((s) => s.removeUpload);
   const uploadsMode = drawerCat === UPLOADS_CAT;
   const collectionsMode = drawerCat === COLLECTIONS_CAT;
+  const favouritesMode = drawerCat === FAVOURITES_CAT;
+  const favouriteItemIds = useAppStore((s) => s.favouriteItemIds);
   const collections = useAppStore((s) => s.collections);
   /** Which collection is open in the Collections tab; null = the list. */
   const [openCollectionId, setOpenCollectionId] = useState<string | null>(null);
@@ -2044,19 +2088,47 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
   const collectionItems = openCollection ? itemsInCollection(openCollection.id) : [];
 
   const q = query.trim().toLowerCase();
-  // Search spans the whole owned collection; otherwise show the active category.
+  // Hearted pieces the person can place now, newest heart first. One from a
+  // collection that is no longer unlocked keeps its heart but isn't listed.
+  const favouriteItems = favouritesMode
+    ? favouriteItemIds
+        .map((id) => allOwned.find((it) => it.id === id))
+        .filter((it): it is ShopItem => !!it)
+    : [];
+
+  // Search spans the whole owned collection, or just the favourites from their
+  // own tab; otherwise show the active category.
   const words = searchWords(q);
   const allVisibleItems = q
-    ? allOwned.filter((item) => matchesWords(words, [item.name, item.category, ...(item.tags ?? [])]))
-    : (itemsByCategory[drawerCat] ?? []).filter(
-        (item) => item.category !== 'collections' && isOwned(item),
-      );
+    ? (favouritesMode ? favouriteItems : allOwned).filter((item) => matchesWords(words, [item.name, item.category, ...(item.tags ?? [])]))
+    : favouritesMode
+      ? favouriteItems
+      : (itemsByCategory[drawerCat] ?? []).filter(
+          (item) => item.category !== 'collections' && isOwned(item),
+        );
+  const emptyState: { icon: React.ComponentProps<typeof Feather>['name']; text: string; hint: string } =
+    favouritesMode && favouriteItems.length === 0
+      ? favouriteItemIds.length === 0
+        ? { icon: 'heart', text: 'No favourites yet', hint: 'Tap the heart on any piece to keep it here' }
+        : {
+            icon: 'heart',
+            text: 'Your favourites are safe',
+            hint: 'They will show here again when their collections are on your shelf',
+          }
+      : q
+        ? { icon: 'search', text: 'Nothing matches that', hint: 'Try another word.' }
+        : {
+            icon: 'lock',
+            text: 'No items owned here yet',
+            hint: 'Visit the shop to add items to your collection',
+          };
   // Owning a free collection can mean hundreds of pieces in one category, and
   // this is a plain ScrollView that mounts every tile it is handed.
   const visibleItems = allVisibleItems.slice(0, drawerShown);
 
-  // Recently used — only when not searching and we have history.
-  const recents = !q
+  // Recently used — only when not searching and we have history. Favourites
+  // is already a short list, so it starts straight away.
+  const recents = !q && !favouritesMode
     ? recentItemIds
         .map((id) => allOwned.find((it) => it.id === id))
         .filter((it): it is ShopItem => !!it)
@@ -2126,6 +2198,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
           )}
           {!!added[item.id] && <AddedBadge count={added[item.id]} />}
         </Pressable>
+        <TileHeart itemId={item.id} name={item.name} />
         {isHovered && (
           <View style={styles.itemTooltip} pointerEvents="none">
             <Text style={styles.tooltipText} numberOfLines={2}>{item.name}</Text>
@@ -2218,7 +2291,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
       ) : !uploadsMode ? (
       <View style={styles.drawerLeft}>
         {/* Search (on a phone it's in the header, to give the grid the height) */}
-        {!searchInHeader && <DrawerSearch query={query} setQuery={setQuery} />}
+        {!searchInHeader && <DrawerSearch query={query} setQuery={setQuery} favourites={favouritesMode} />}
 
         {/* Item grid */}
         <ScrollView contentContainerStyle={visibleItems.length === 0 ? styles.drawerEmpty : undefined}>
@@ -2236,13 +2309,9 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
 
           {visibleItems.length === 0 ? (
             <View style={styles.drawerEmptyInner}>
-              <Feather name={q ? 'search' : 'lock'} size={22} color={theme.color.fg4} />
-              <Text style={styles.drawerEmptyText}>
-                {q ? 'Nothing matches that' : 'No items owned here yet'}
-              </Text>
-              <Text style={styles.drawerEmptyHint}>
-                {q ? 'Try another word.' : 'Visit the shop to add items to your collection'}
-              </Text>
+              <Feather name={emptyState.icon} size={22} color={theme.color.fg4} />
+              <Text style={styles.drawerEmptyText}>{emptyState.text}</Text>
+              <Text style={styles.drawerEmptyHint}>{emptyState.hint}</Text>
             </View>
           ) : (
             <>
@@ -2314,13 +2383,16 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         onScroll={(e) => setRailY(e.nativeEvent.contentOffset.y)}
         scrollEventThrottle={32}
       >
-        {EDITOR_CATEGORIES.map((c) => {
+        {RAIL_TABS.map((c) => {
           const isActive = c.id === drawerCat;
           return (
             <View key={c.id} style={styles.tabWrapper}>
               <Pressable
                 style={[styles.tab, isActive && styles.tabActive]}
                 onPress={() => setDrawerCat(c.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isActive }}
+                accessibilityLabel={c.label}
                 {...({
                   onPointerEnter: () => setHoveredCategory(c.id),
                   onPointerLeave: () => setHoveredCategory(null),
@@ -2388,15 +2460,15 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         ];
         const extra = extraTabs.findIndex((t) => t.id === hoveredCategory);
         if (extra >= 0) {
-          const topOffset = 8 + EDITOR_CATEGORIES.length * 38 + 13 + extra * 38 + 18;
+          const topOffset = 8 + RAIL_TABS.length * 38 + 13 + extra * 38 + 18;
           return (
             <View style={[styles.catTooltip, { top: topOffset, right: 44 }]} pointerEvents="none">
               <Text style={styles.tooltipText}>{extraTabs[extra].label}</Text>
             </View>
           );
         }
-        const idx = EDITOR_CATEGORIES.findIndex(c => c.id === hoveredCategory);
-        const label = EDITOR_CATEGORIES[idx]?.label;
+        const idx = RAIL_TABS.findIndex(c => c.id === hoveredCategory);
+        const label = RAIL_TABS[idx]?.label;
         if (!label) return null;
         // top relative to drawerBody: 8px tabRail paddingTop + idx * 38 (tab 36 + gap 2) + 18 (half tab)
         const topOffset = 8 + idx * 38 + 18;
@@ -5169,14 +5241,14 @@ export default function EditorScreen() {
                   ? 'My Uploads'
                   : drawerCat === COLLECTIONS_CAT
                     ? 'Collections'
-                    : EDITOR_CATEGORIES.find((c) => c.id === drawerCat)?.label}
+                    : RAIL_TABS.find((c) => c.id === drawerCat)?.label}
               </Text>
             </View>
             {/* Phone landscape is short: search and the shop button share the
                 title row so the item grid gets the height. */}
             {phoneLayout && (
               drawerCat !== UPLOADS_CAT && drawerCat !== COLLECTIONS_CAT ? (
-                <DrawerSearch query={drawerQuery} setQuery={setDrawerQuery} style={styles.drawerSearchHeader} />
+                <DrawerSearch query={drawerQuery} setQuery={setDrawerQuery} favourites={drawerCat === FAVOURITES_CAT} style={styles.drawerSearchHeader} />
               ) : (
                 <View style={{ flex: 1 }} />
               )
@@ -6605,6 +6677,18 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: theme.palette.cream,
+  },
+  // Top left, the one corner NEW and the placed tick leave free.
+  tileHeart: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,253,246,0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tileFlower: { width: '92%', height: '92%' },
   tileNewTag: {

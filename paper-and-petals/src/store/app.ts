@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { SHOP_CATALOGUE, FALLBACK_COLLECTIONS, ShopItem, Collection } from '../data/shop';
 import { randomCoverKey } from '../data/covers';
 import { Upload, loadUploads, persistUploads } from '../lib/uploads';
+import { loadFavourites, persistFavourites } from '../lib/favourites';
 import { loadJournals, persistJournals } from '../lib/journals';
 
 /** Launch state drives where SCR-01 routes after the bar fills. */
@@ -48,6 +49,8 @@ interface AppState {
   pendingDelivery: ShopItem[];
   /** Most-recently placed item ids, newest first (capped). */
   recentItemIds: string[];
+  /** Shop pieces hearted in the editor drawer, newest first. */
+  favouriteItemIds: string[];
   /**
    * The user's own imported files. Not shop content: no category, rarity or
    * ownership — a plain holding area, global across every journal and spread.
@@ -70,6 +73,8 @@ interface AppState {
   queueDeliveryMany: (items: ShopItem[]) => void;
   clearPendingDelivery: () => void;
   noteRecentItem: (id: string) => void;
+  /** Heart a piece, or take the heart off. */
+  toggleFavourite: (id: string) => void;
   /** Replace the whole uploads list (used by disk hydration). */
   setUploads: (list: Upload[]) => void;
   /** Add one imported file to the holding area (newest first). */
@@ -86,6 +91,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   hasStudio: false,
   pendingDelivery: [],
   recentItemIds: [],
+  favouriteItemIds: [],
   uploads: [],
   shopItems: SHOP_CATALOGUE,
   collections: FALLBACK_COLLECTIONS,
@@ -156,6 +162,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       recentItemIds: [id, ...s.recentItemIds.filter((r) => r !== id)].slice(0, 16),
     })),
+  toggleFavourite: (id) =>
+    set((s) => {
+      const favouriteItemIds = s.favouriteItemIds.includes(id)
+        ? s.favouriteItemIds.filter((f) => f !== id)
+        : [id, ...s.favouriteItemIds];
+      void persistFavourites(favouriteItemIds);
+      return { favouriteItemIds };
+    }),
   setUploads: (uploads) => set({ uploads }),
   addUpload: (upload) =>
     set((s) => {
@@ -175,6 +189,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 // Hydrate the holding area from disk once, on first import of the store.
 void loadUploads().then((list) => {
   if (list.length) useAppStore.setState({ uploads: list });
+});
+
+// And the hearted pieces.
+void loadFavourites().then((ids) => {
+  if (ids.length) useAppStore.setState({ favouriteItemIds: ids });
 });
 
 // Same for the shelf. A saved list replaces the seed outright — including an
