@@ -2980,8 +2980,8 @@ function TextEditorModal({ item, onChange, onParagraph, onClose, full }: TextEdi
         <Text style={[styles.textSizeHint, fitHint && styles.textFitHint]}>
           {fitHint ??
             (paragraph
-              ? 'Words wrap inside the box. Drag its side handles on the page to make it wider or narrower.'
-              : 'Press return to start a new line. For a longer entry, choose Paragraph.')}
+              ? 'Tip: press return twice to start a new paragraph. On the page, drag the corners to resize your text, or the sides to change the width.'
+              : 'Tip: press return to start a new line, or choose Paragraph for a longer entry. On the page, drag the corners to resize your text.')}
         </Text>
 
         {/* Font picker */}
