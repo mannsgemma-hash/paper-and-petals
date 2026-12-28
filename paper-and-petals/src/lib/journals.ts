@@ -7,6 +7,7 @@
 // disk but no longer reachable from anywhere. Losing someone's scrapbook is the
 // worst thing this app can do, so the shelf is written through on every change.
 
+import type { PageSizeKey } from '../data/pageSizes'
 import { getItem, setItem } from './storage'
 
 export interface StoredJournal {
@@ -15,6 +16,8 @@ export interface StoredJournal {
   items: number
   edited: string
   coverKey?: string
+  /** Page size (see pageSizes.ts); absent on journals from before there was a choice. */
+  pageSize?: PageSizeKey
 }
 
 const KEY = 'pp:journals'
