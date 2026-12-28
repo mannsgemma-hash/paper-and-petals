@@ -35,6 +35,14 @@ const logoSage = require('../../assets/logos/logo_sage.png');
 const CARD_W = 300;
 const CARD_H = 420;
 
+// The Read button sits above the featured journal. Cover art is drawn with a
+// clear margin inside its card; this is the smallest of them, as a share of the
+// card's height, so the button clears every cover.
+const COVER_TOP_MARGIN = 0.06;
+const READ_BTN_H = 46;
+const CAROUSEL_TOP = 96;
+const CAROUSEL_BOTTOM = 60;
+
 type HomeTourRefs = {
   shop: React.RefObject<View | null>;
   library: React.RefObject<View | null>;
@@ -110,6 +118,9 @@ export default function HomeScreen() {
   const compact = height < 560;
   // iPhone held upright: no room for the name and three labelled buttons.
   const narrow = width < 600;
+  // Small iPhone on its side: Read shares the top row, so the three buttons
+  // drop their labels to make room for it.
+  const iconsOnly = narrow || (compact && width < 800);
   const tourRefs: HomeTourRefs = {
     shop: useRef<View>(null),
     library: useRef<View>(null),
@@ -197,6 +208,24 @@ export default function HomeScreen() {
 
   const cardScale = compact ? 0.78 : 1;
 
+  // Read goes in the space between the top buttons and the journal, close to the
+  // journal when there's plenty. Where that space is too thin (an iPhone on its
+  // side, smaller iPads) it moves up into the middle of the top row instead —
+  // except on an upright iPhone, where the buttons already fill that row.
+  const activeJournal = journals[active];
+  const carouselH = height - insets.top - insets.bottom - CAROUSEL_TOP - CAROUSEL_BOTTOM;
+  const coverTop =
+    insets.top +
+    CAROUSEL_TOP +
+    carouselH / 2 -
+    cardH * cardScale * (0.5 - COVER_TOP_MARGIN);
+  const topRowBottom = insets.top + (iconsOnly ? 74 : 80); // 24 down, 50 or 56 tall
+  const spare = coverTop - topRowBottom - READ_BTN_H;
+  const readTop =
+    narrow || spare >= 24
+      ? coverTop - READ_BTN_H - Math.min(spare / 2, 22)
+      : (insets.top + 24 + topRowBottom) / 2 - READ_BTN_H / 2;
+
   return (
     <Screen>
       {/* Top-left: logo + wordmark */}
@@ -209,7 +238,7 @@ export default function HomeScreen() {
       <View style={[styles.topActions, { top: insets.top + 24 }]}>
         <TopButton
           ref={tourRefs.shop}
-          compact={narrow}
+          compact={iconsOnly}
           label="Shop"
           icon="shopping-bag"
           color={theme.palette.terracotta}
@@ -217,14 +246,14 @@ export default function HomeScreen() {
         />
         <TopButton
           ref={tourRefs.library}
-          compact={narrow}
+          compact={iconsOnly}
           label="Library"
           icon="book-open"
           color={theme.palette.forest}
           onPress={() => router.push('/library')}
         />
         <TopButton
-          compact={narrow}
+          compact={iconsOnly}
           label="Settings"
           icon="settings"
           color={theme.palette.sage}
@@ -265,18 +294,6 @@ export default function HomeScreen() {
               >
                 <JournalCover journal={j} active={isCenter} />
               </Pressable>
-              {/* Tapping the cover opens the journal to work on; this opens it
-                  to read, with no tools. */}
-              {isCenter && !j.isNew && (
-                <Pressable
-                  style={({ pressed }) => [styles.readBtn, pressed && { opacity: 0.85 }]}
-                  onPress={() => readJournal(j)}
-                  accessibilityLabel={`Read ${j.name}`}
-                >
-                  <Feather name="book-open" size={18} color={theme.palette.forest} />
-                  <Text style={styles.readBtnLabel}>Read</Text>
-                </Pressable>
-              )}
             </Animated.View>
           );
         })}
@@ -289,6 +306,21 @@ export default function HomeScreen() {
           onPress={next}
         />
       </View>
+
+      {/* Tapping the cover opens the journal to work on; this opens it to read,
+          with no tools. */}
+      {activeJournal && !activeJournal.isNew && (
+        <View style={[styles.readRow, { top: readTop }]} pointerEvents="box-none">
+          <Pressable
+            style={({ pressed }) => [styles.readBtn, pressed && { opacity: 0.85 }]}
+            onPress={() => readJournal(activeJournal)}
+            accessibilityLabel={`Read ${activeJournal.name}`}
+          >
+            <Feather name="book-open" size={18} color={theme.palette.forest} />
+            <Text style={styles.readBtnLabel}>Read</Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Prompt of the day — a soft nudge, never a nag */}
       <View ref={tourRefs.prompt} style={[styles.promptRibbon, { bottom: insets.bottom + 54 }]} pointerEvents="none">
@@ -546,8 +578,8 @@ const styles = StyleSheet.create({
   },
   carousel: {
     flex: 1,
-    marginTop: 96,
-    marginBottom: 60,
+    marginTop: CAROUSEL_TOP,
+    marginBottom: CAROUSEL_BOTTOM,
   },
   cardWrap: {
     position: 'absolute',
@@ -557,11 +589,15 @@ const styles = StyleSheet.create({
     height: CARD_H,
   },
   cardPress: { flex: 1 },
-  readBtn: {
+  readRow: {
     position: 'absolute',
-    bottom: 18,
-    alignSelf: 'center',
-    height: 46,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 6,
+  },
+  readBtn: {
+    height: READ_BTN_H,
     paddingHorizontal: 20,
     borderRadius: theme.radius.pill,
     backgroundColor: 'rgba(255,253,246,0.96)',

@@ -276,6 +276,9 @@ const BRUSHES: { key: string; label: string }[] = [
  */
 const SELECTION_Z = 100000;
 
+/** How far outside the selected piece (screen px) a drag still picks it up. */
+const GRAB_MARGIN = 16;
+
 /** Height of one layers-panel row. */
 const LAYER_ROW_H = 52;
 
@@ -920,6 +923,8 @@ interface PlacedItemViewProps {
   onTextFit: (id: string, fit: { w?: number; h?: number }) => void;
   onRotateEnd: (id: string, rotate: number) => void;
   onRequestEdit: (id: string) => void;
+  /** The topmost piece under a point on the spread, as a tap would find it. */
+  pieceAt: (x: number, y: number) => PlacedItem | null;
 }
 
 function PlacedItemView({
@@ -932,6 +937,7 @@ function PlacedItemView({
   onTextFit,
   onRotateEnd,
   onRequestEdit,
+  pieceAt,
 }: PlacedItemViewProps) {
   const tx = useSharedValue(item.x);
   const ty = useSharedValue(item.y);
@@ -944,15 +950,21 @@ function PlacedItemView({
   const fontSV = useSharedValue(textFontSize(item));
   const startFont = useSharedValue(textFontSize(item));
 
-  // Sync when item prop changes from undo/redo or external updates
+  // Sync when item prop changes from undo/redo or external updates. Position,
+  // angle and size separately, so saving a new size can't reset an angle that
+  // is still being turned.
   useEffect(() => {
     tx.value = item.x;
     ty.value = item.y;
+  }, [item.x, item.y]);
+  useEffect(() => {
     rot.value = item.rotate;
+  }, [item.rotate]);
+  useEffect(() => {
     itemW.value = item.w;
     itemH.value = item.h;
     fontSV.value = textFontSize(item);
-  }, [item.x, item.y, item.rotate, item.w, item.h, item.fontSize, item.textScale]);
+  }, [item.w, item.h, item.fontSize, item.textScale]);
 
   const startX = useSharedValue(item.x);
   const startY = useSharedValue(item.y);
@@ -1011,92 +1023,119 @@ function PlacedItemView({
     onResizeEnd(item.id, w, finalH, fontSize, x - grow * Math.sin(rad), y + grow * Math.cos(rad));
   };
 
-  // runOnJS(true): run the callback directly on the JS thread so a mouse click
-  // on web reliably re-selects the item.
-  const tapGesture = Gesture.Tap()
-    .maxDeltaX(8)
-    .maxDeltaY(8)
-    .runOnJS(true)
-    .onEnd(() => {
-      // Tapping the selected item again lets it go. Deselecting by finding bare
-      // canvas is fiddly on a full page, and this is where the finger already is.
-      onSelect(isSelected ? null : item.id);
-    });
+  /**
+   * Move, pinch, twist and tap for this piece. Built twice: once on the piece
+   * itself, and once (overSpread) on a clear sheet laid over the whole spread
+   * while the piece is selected. Without the sheet, a touch goes to whichever
+   * piece is on top at that spot, so a finger landing on a neighbour moved the
+   * neighbour instead of the piece being worked on.
+   */
+  function makePieceGesture(overSpread: boolean) {
+    // Positions within the sheet come in spread units on a device, but in screen
+    // px on web.
+    const touchScale = Platform.OS === 'web' ? spreadScale : 1;
+    // runOnJS(true): run the callback directly on the JS thread so a mouse click
+    // on web reliably re-selects the item.
+    const tapGesture = Gesture.Tap()
+      .maxDeltaX(8)
+      .maxDeltaY(8)
+      .runOnJS(true)
+      .onEnd((e) => {
+        const hit = overSpread ? pieceAt(e.x / touchScale, e.y / touchScale) : item;
+        // Tapping the selected item again lets it go. Deselecting by finding bare
+        // canvas is fiddly on a full page, and this is where the finger already is.
+        onSelect(!hit || (isSelected && hit.id === item.id) ? null : hit.id);
+      });
 
-  // Double-tap opens the text editor for text items (Canva-style).
-  const doubleTapGesture = Gesture.Tap()
-    .numberOfTaps(2)
-    .maxDeltaX(8)
-    .maxDeltaY(8)
-    .runOnJS(true)
-    .onEnd(() => {
-      if (item.kind === 'text') onRequestEdit(item.id);
-      else onSelect(isSelected ? null : item.id);
-    });
+    // Double-tap opens the text editor for text items (Canva-style).
+    const doubleTapGesture = Gesture.Tap()
+      .numberOfTaps(2)
+      .maxDeltaX(8)
+      .maxDeltaY(8)
+      .runOnJS(true)
+      .onEnd((e) => {
+        const hit = overSpread ? pieceAt(e.x / touchScale, e.y / touchScale) : item;
+        if (hit?.kind === 'text') onRequestEdit(hit.id);
+        else onSelect(!hit || (isSelected && hit.id === item.id) ? null : hit.id);
+      });
 
-  const panGesture = Gesture.Pan()
-    .minDistance(6)
-    .onBegin(() => {
-      startX.value = tx.value;
-      startY.value = ty.value;
-    })
-    .onUpdate((e) => {
-      tx.value = clampX(startX.value + e.translationX / spreadScale);
-      ty.value = clampY(startY.value + e.translationY / spreadScale);
-    })
-    .onEnd(() => {
-      runOnJS(onMoveEnd)(item.id, tx.value, ty.value);
-    });
+    const panGesture = Gesture.Pan()
+      .minDistance(6)
+      .onTouchesDown((e, manager) => {
+        if (!overSpread || e.numberOfTouches !== 1) return;
+        // A drag that starts away from the selected piece moves nothing. Failing
+        // it here also leaves a second finger free to turn it into a pinch.
+        const rad = (rot.value * Math.PI) / 180;
+        const dx = e.allTouches[0].x / touchScale - tx.value;
+        const dy = e.allTouches[0].y / touchScale - ty.value;
+        const margin = GRAB_MARGIN / spreadScale;
+        const inside =
+          Math.abs(dx * Math.cos(rad) + dy * Math.sin(rad)) <= itemW.value / 2 + margin &&
+          Math.abs(-dx * Math.sin(rad) + dy * Math.cos(rad)) <= itemH.value / 2 + margin;
+        if (!inside) manager.fail();
+      })
+      .onBegin(() => {
+        startX.value = tx.value;
+        startY.value = ty.value;
+      })
+      .onUpdate((e) => {
+        tx.value = clampX(startX.value + e.translationX / spreadScale);
+        ty.value = clampY(startY.value + e.translationY / spreadScale);
+      })
+      .onEnd(() => {
+        runOnJS(onMoveEnd)(item.id, tx.value, ty.value);
+      });
 
-  // Two-finger pinch to resize (primary on touch); the corner handles are the
-  // mouse-friendly path. Selecting on begin shows the frame as you pinch.
-  const pinchGesture = Gesture.Pinch()
-    .onBegin(() => {
-      startW.value = itemW.value;
-      startH.value = itemH.value;
-      startFont.value = fontSV.value;
-      runOnJS(setGestureBusy)(true);
-      runOnJS(onSelect)(item.id);
-    })
-    .onUpdate((e) => {
-      // One factor for both sides, clamped as a whole (like the corners), so a
-      // pinch that hits the size limit stops rather than distorting the piece.
-      // Text is limited by its lettering size, not the box's.
-      const fMin = isTextItem
-        ? TEXT_MIN_FONT / startFont.value
-        : MIN_ITEM_SIZE / Math.min(startW.value, startH.value);
-      const fMax = isTextItem
-        ? Math.min(TEXT_MAX_FONT / startFont.value, MAX_ITEM_SIZE / startW.value)
-        : MAX_ITEM_SIZE / Math.max(startW.value, startH.value);
-      const f = Math.max(fMin, Math.min(fMax, e.scale));
-      itemW.value = startW.value * f;
-      itemH.value = startH.value * f;
-      if (isTextItem) fontSV.value = startFont.value * f;
-    })
-    .onEnd(() => {
-      runOnJS(onResizeEnd)(item.id, itemW.value, itemH.value, isTextItem ? fontSV.value : undefined);
-    })
-    .onFinalize(() => {
-      runOnJS(setGestureBusy)(false);
-    });
+    // Two-finger pinch to resize (primary on touch); the corner handles are the
+    // mouse-friendly path. Selecting on begin shows the frame as you pinch.
+    const pinchGesture = Gesture.Pinch()
+      .onBegin(() => {
+        startW.value = itemW.value;
+        startH.value = itemH.value;
+        startFont.value = fontSV.value;
+        runOnJS(setGestureBusy)(true);
+        runOnJS(onSelect)(item.id);
+      })
+      .onUpdate((e) => {
+        // One factor for both sides, clamped as a whole (like the corners), so a
+        // pinch that hits the size limit stops rather than distorting the piece.
+        // Text is limited by its lettering size, not the box's.
+        const fMin = isTextItem
+          ? TEXT_MIN_FONT / startFont.value
+          : MIN_ITEM_SIZE / Math.min(startW.value, startH.value);
+        const fMax = isTextItem
+          ? Math.min(TEXT_MAX_FONT / startFont.value, MAX_ITEM_SIZE / startW.value)
+          : MAX_ITEM_SIZE / Math.max(startW.value, startH.value);
+        const f = Math.max(fMin, Math.min(fMax, e.scale));
+        itemW.value = startW.value * f;
+        itemH.value = startH.value * f;
+        if (isTextItem) fontSV.value = startFont.value * f;
+      })
+      .onEnd(() => {
+        runOnJS(onResizeEnd)(item.id, itemW.value, itemH.value, isTextItem ? fontSV.value : undefined);
+      })
+      .onFinalize(() => {
+        runOnJS(setGestureBusy)(false);
+      });
 
-  const rotationGesture = Gesture.Rotation()
-    .onBegin(() => {
-      startRot.value = rot.value;
-    })
-    .onUpdate((e) => {
-      const rawDeg = startRot.value + (e.rotation * 180) / Math.PI;
-      const snapped = Math.round(rawDeg / 15) * 15;
-      rot.value = Math.abs(rawDeg - snapped) < 3 ? snapped : rawDeg;
-    })
-    .onEnd(() => {
-      runOnJS(onRotateEnd)(item.id, rot.value);
-    });
+    const rotationGesture = Gesture.Rotation()
+      .onBegin(() => {
+        startRot.value = rot.value;
+      })
+      .onUpdate((e) => {
+        const rawDeg = startRot.value + (e.rotation * 180) / Math.PI;
+        const snapped = Math.round(rawDeg / 15) * 15;
+        rot.value = Math.abs(rawDeg - snapped) < 3 ? snapped : rawDeg;
+      })
+      .onEnd(() => {
+        runOnJS(onRotateEnd)(item.id, rot.value);
+      });
 
-  const composed = Gesture.Race(
-    Gesture.Simultaneous(pinchGesture, rotationGesture),
-    Gesture.Simultaneous(Gesture.Exclusive(doubleTapGesture, tapGesture), panGesture),
-  );
+    return Gesture.Race(
+      Gesture.Simultaneous(pinchGesture, rotationGesture),
+      Gesture.Simultaneous(Gesture.Exclusive(doubleTapGesture, tapGesture), panGesture),
+    );
+  }
 
   // ── Handle drag state (one drag at a time, so one pair is enough) ──────────
   // Start vector: handle position relative to the item center, in screen px.
@@ -1393,7 +1432,7 @@ function PlacedItemView({
   return (
     <>
     <Animated.View style={[baseGeom, { zIndex: item.z }, animStyle]}>
-      <GestureDetector gesture={composed}>
+      <GestureDetector gesture={makePieceGesture(false)}>
         <Animated.View
           style={[styles.itemFill, item.flipX && { transform: [{ scaleX: -1 }] }]}
         >
@@ -1516,9 +1555,18 @@ function PlacedItemView({
 
     </Animated.View>
 
+      {/* While selected, this piece owns every touch on the spread: a clear
+          sheet above all the art and below the controls. Taps still pick
+          whichever piece is under the finger. */}
+      {isSelected && (
+        <GestureDetector gesture={makePieceGesture(true)}>
+          <Animated.View style={[StyleSheet.absoluteFill, { zIndex: SELECTION_Z - 1 }]} />
+        </GestureDetector>
+      )}
+
       {/* Controls, as a sibling of the item so they clear every other layer.
-          box-none: only the handles themselves take touches, so a tap in the
-          middle still reaches the item underneath. */}
+          box-none: only the handles themselves take touches, so a touch in the
+          middle reaches the sheet beneath. */}
       {isSelected && (
         <Animated.View style={[baseGeom, { zIndex: SELECTION_Z }, overlayStyle]} pointerEvents="box-none">
           {/* Selection frame */}
@@ -1662,9 +1710,27 @@ function LeatherCover({ side }: { side: 'left' | 'right' }) {
 
 // ─── PaperPage ────────────────────────────────────────────────────────────────
 
+const PAGE_PAPER = require('../../assets/brand/page_paper.jpg');
+
 function PaperPage({ pageNo }: { pageNo: number }) {
   return (
     <View style={[styles.page, styles.paper]}>
+      {/* Turned a different way on each of four pages in a row. Facing pages are
+          half a turn apart, so they never mirror each other across the spine.
+          Downscaling off for the same reason as placed pieces: the spread is
+          magnified by a transform and would look soft. */}
+      <ExpoImage
+        source={PAGE_PAPER}
+        style={[
+          StyleSheet.absoluteFill,
+          { transform: [{ scaleX: pageNo % 2 ? 1 : -1 }, { scaleY: pageNo % 4 === 3 || pageNo % 4 === 0 ? 1 : -1 }] },
+        ]}
+        contentFit="cover"
+        allowDownscaling={false}
+        cachePolicy="memory-disk"
+        pointerEvents="none"
+        accessible={false}
+      />
       <Text style={styles.pageNo}>{pageNo}</Text>
     </View>
   );
@@ -1896,8 +1962,41 @@ function AddedBadge({ count }: { count: number }) {
   );
 }
 
+/** Feather's heart, drawn here because the icon font has no filled version. */
+const HEART_PATH =
+  'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z';
+
+/** The heart on a drawer tile: filled once the piece is a favourite. */
+function TileHeart({ itemId, name }: { itemId: string; name: string }) {
+  const on = useAppStore((s) => s.favouriteItemIds.includes(itemId));
+  const toggleFavourite = useAppStore((s) => s.toggleFavourite);
+  return (
+    <Pressable
+      style={styles.tileHeart}
+      onPress={() => {
+        track(on ? 'item_unfavourited' : 'item_favourited');
+        toggleFavourite(itemId);
+      }}
+      hitSlop={{ top: 4, left: 4, right: 3, bottom: 3 }}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      accessibilityLabel={on ? `Remove ${name} from favourites` : `Add ${name} to favourites`}
+    >
+      <Svg width={14} height={14} viewBox="0 0 24 24">
+        <SvgPath
+          d={HEART_PATH}
+          fill={on ? theme.palette.terracotta : 'none'}
+          stroke={on ? theme.palette.terracotta : theme.color.fg3}
+          strokeWidth={2.2}
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </Pressable>
+  );
+}
+
 /** The drawer's search box. Above the grid on iPad, in the header on a phone. */
-function DrawerSearch({ query, setQuery, style }: { query: string; setQuery: (q: string) => void; style?: object }) {
+function DrawerSearch({ query, setQuery, favourites, style }: { query: string; setQuery: (q: string) => void; favourites: boolean; style?: object }) {
   return (
     <View style={[styles.drawerSearch, style]}>
       <Feather name="search" size={16} color={theme.color.fg3} />
@@ -1905,7 +2004,7 @@ function DrawerSearch({ query, setQuery, style }: { query: string; setQuery: (q:
         style={styles.drawerSearchInput}
         value={query}
         onChangeText={setQuery}
-        placeholder="Search your collection…"
+        placeholder={favourites ? 'Search your favourites…' : 'Search your collection…'}
         placeholderTextColor={theme.color.fg4}
       />
       {query.length > 0 && (
@@ -1919,6 +2018,15 @@ function DrawerSearch({ query, setQuery, style }: { query: string; setQuery: (q:
 
 /** The virtual tab id for My Uploads — kept out of the shop categories. */
 const UPLOADS_CAT = 'uploads';
+
+/** Virtual tab for hearted pieces. First on the rail, so it never needs a scroll. */
+const FAVOURITES_CAT = 'favourites';
+
+/** The rail's upper group: favourites, then the shop categories. */
+const RAIL_TABS: { id: string; label: string; icon: React.ComponentProps<typeof Feather>['name'] }[] = [
+  { id: FAVOURITES_CAT, label: 'Favourites', icon: 'heart' },
+  ...EDITOR_CATEGORIES,
+];
 
 /** Virtual tab for browsing by collection rather than by category. */
 const COLLECTIONS_CAT = 'collections';
@@ -1949,6 +2057,8 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
   const removeUpload = useAppStore((s) => s.removeUpload);
   const uploadsMode = drawerCat === UPLOADS_CAT;
   const collectionsMode = drawerCat === COLLECTIONS_CAT;
+  const favouritesMode = drawerCat === FAVOURITES_CAT;
+  const favouriteItemIds = useAppStore((s) => s.favouriteItemIds);
   const collections = useAppStore((s) => s.collections);
   /** Which collection is open in the Collections tab; null = the list. */
   const [openCollectionId, setOpenCollectionId] = useState<string | null>(null);
@@ -2029,19 +2139,47 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
   const collectionItems = openCollection ? itemsInCollection(openCollection.id) : [];
 
   const q = query.trim().toLowerCase();
-  // Search spans the whole owned collection; otherwise show the active category.
+  // Hearted pieces the person can place now, newest heart first. One from a
+  // collection that is no longer unlocked keeps its heart but isn't listed.
+  const favouriteItems = favouritesMode
+    ? favouriteItemIds
+        .map((id) => allOwned.find((it) => it.id === id))
+        .filter((it): it is ShopItem => !!it)
+    : [];
+
+  // Search spans the whole owned collection, or just the favourites from their
+  // own tab; otherwise show the active category.
   const words = searchWords(q);
   const allVisibleItems = q
-    ? allOwned.filter((item) => matchesWords(words, [item.name, item.category, ...(item.tags ?? [])]))
-    : (itemsByCategory[drawerCat] ?? []).filter(
-        (item) => item.category !== 'collections' && isOwned(item),
-      );
+    ? (favouritesMode ? favouriteItems : allOwned).filter((item) => matchesWords(words, [item.name, item.category, ...(item.tags ?? [])]))
+    : favouritesMode
+      ? favouriteItems
+      : (itemsByCategory[drawerCat] ?? []).filter(
+          (item) => item.category !== 'collections' && isOwned(item),
+        );
+  const emptyState: { icon: React.ComponentProps<typeof Feather>['name']; text: string; hint: string } =
+    favouritesMode && favouriteItems.length === 0
+      ? favouriteItemIds.length === 0
+        ? { icon: 'heart', text: 'No favourites yet', hint: 'Tap the heart on any piece to keep it here' }
+        : {
+            icon: 'heart',
+            text: 'Your favourites are safe',
+            hint: 'They will show here again when their collections are on your shelf',
+          }
+      : q
+        ? { icon: 'search', text: 'Nothing matches that', hint: 'Try another word.' }
+        : {
+            icon: 'lock',
+            text: 'No items owned here yet',
+            hint: 'Visit the shop to add items to your collection',
+          };
   // Owning a free collection can mean hundreds of pieces in one category, and
   // this is a plain ScrollView that mounts every tile it is handed.
   const visibleItems = allVisibleItems.slice(0, drawerShown);
 
-  // Recently used — only when not searching and we have history.
-  const recents = !q
+  // Recently used — only when not searching and we have history. Favourites
+  // is already a short list, so it starts straight away.
+  const recents = !q && !favouritesMode
     ? recentItemIds
         .map((id) => allOwned.find((it) => it.id === id))
         .filter((it): it is ShopItem => !!it)
@@ -2111,6 +2249,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
           )}
           {!!added[item.id] && <AddedBadge count={added[item.id]} />}
         </Pressable>
+        <TileHeart itemId={item.id} name={item.name} />
         {isHovered && (
           <View style={styles.itemTooltip} pointerEvents="none">
             <Text style={styles.tooltipText} numberOfLines={2}>{item.name}</Text>
@@ -2203,7 +2342,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
       ) : !uploadsMode ? (
       <View style={styles.drawerLeft}>
         {/* Search (on a phone it's in the header, to give the grid the height) */}
-        {!searchInHeader && <DrawerSearch query={query} setQuery={setQuery} />}
+        {!searchInHeader && <DrawerSearch query={query} setQuery={setQuery} favourites={favouritesMode} />}
 
         {/* Item grid */}
         <ScrollView contentContainerStyle={visibleItems.length === 0 ? styles.drawerEmpty : undefined}>
@@ -2221,13 +2360,9 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
 
           {visibleItems.length === 0 ? (
             <View style={styles.drawerEmptyInner}>
-              <Feather name={q ? 'search' : 'lock'} size={22} color={theme.color.fg4} />
-              <Text style={styles.drawerEmptyText}>
-                {q ? 'Nothing matches that' : 'No items owned here yet'}
-              </Text>
-              <Text style={styles.drawerEmptyHint}>
-                {q ? 'Try another word.' : 'Visit the shop to add items to your collection'}
-              </Text>
+              <Feather name={emptyState.icon} size={22} color={theme.color.fg4} />
+              <Text style={styles.drawerEmptyText}>{emptyState.text}</Text>
+              <Text style={styles.drawerEmptyHint}>{emptyState.hint}</Text>
             </View>
           ) : (
             <>
@@ -2299,13 +2434,16 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         onScroll={(e) => setRailY(e.nativeEvent.contentOffset.y)}
         scrollEventThrottle={32}
       >
-        {EDITOR_CATEGORIES.map((c) => {
+        {RAIL_TABS.map((c) => {
           const isActive = c.id === drawerCat;
           return (
             <View key={c.id} style={styles.tabWrapper}>
               <Pressable
                 style={[styles.tab, isActive && styles.tabActive]}
                 onPress={() => setDrawerCat(c.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isActive }}
+                accessibilityLabel={c.label}
                 {...({
                   onPointerEnter: () => setHoveredCategory(c.id),
                   onPointerLeave: () => setHoveredCategory(null),
@@ -2373,15 +2511,15 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         ];
         const extra = extraTabs.findIndex((t) => t.id === hoveredCategory);
         if (extra >= 0) {
-          const topOffset = 8 + EDITOR_CATEGORIES.length * 38 + 13 + extra * 38 + 18;
+          const topOffset = 8 + RAIL_TABS.length * 38 + 13 + extra * 38 + 18;
           return (
             <View style={[styles.catTooltip, { top: topOffset, right: 44 }]} pointerEvents="none">
               <Text style={styles.tooltipText}>{extraTabs[extra].label}</Text>
             </View>
           );
         }
-        const idx = EDITOR_CATEGORIES.findIndex(c => c.id === hoveredCategory);
-        const label = EDITOR_CATEGORIES[idx]?.label;
+        const idx = RAIL_TABS.findIndex(c => c.id === hoveredCategory);
+        const label = RAIL_TABS[idx]?.label;
         if (!label) return null;
         // top relative to drawerBody: 8px tabRail paddingTop + idx * 38 (tab 36 + gap 2) + 18 (half tab)
         const topOffset = 8 + idx * 38 + 18;
@@ -2580,6 +2718,21 @@ function SpreadView({
   const isLastPage = activePage === pages.length;
   const items = pages[activePage - 1]?.items ?? [];
 
+  const pieceAt = (x: number, y: number) => {
+    let top: PlacedItem | null = null;
+    for (const it of items) {
+      const rad = (it.rotate * Math.PI) / 180;
+      const dx = x - it.x;
+      const dy = y - it.y;
+      const inside =
+        Math.abs(dx * Math.cos(rad) + dy * Math.sin(rad)) <= it.w / 2 &&
+        Math.abs(-dx * Math.sin(rad) + dy * Math.cos(rad)) <= it.h / 2;
+      // Equal depths: the later piece is drawn on top.
+      if (inside && (!top || it.z >= top.z)) top = it;
+    }
+    return top;
+  };
+
   return (
     <View style={[styles.spreadInner, { width: spreadW, height: spreadH }]}>
       {/* Left page */}
@@ -2616,6 +2769,7 @@ function SpreadView({
             onTextFit={onTextFit}
             onRotateEnd={onRotateEnd}
             onRequestEdit={onRequestEdit}
+            pieceAt={pieceAt}
           />
         ))}
       </View>
@@ -3575,6 +3729,10 @@ export default function EditorScreen() {
 
   // ── History helpers ───────────────────────────────────────────────────────
   function pushHistory(newPages: PageState[]) {
+    // Straight away, not on the next render: a pinch with a twist ends as two
+    // commits in a row (size, then angle), and the second has to build on the
+    // first or the new size is thrown away.
+    pagesRef.current = newPages;
     setHistory((prevHistory) => {
       const trimmed = prevHistory.slice(0, historyIdx + 1);
       const next = [...trimmed, newPages].slice(-60);
@@ -3661,7 +3819,7 @@ export default function EditorScreen() {
 
   // ── Item handlers ─────────────────────────────────────────────────────────
   function handleMoveEnd(id: string, x: number, y: number) {
-    const newPages = pages.map((p, i) =>
+    const newPages = pagesRef.current.map((p, i) =>
       i === activePage - 1
         ? { ...p, items: p.items.map((it) => (it.id === id ? { ...it, x, y } : it)) }
         : p,
@@ -3671,7 +3829,7 @@ export default function EditorScreen() {
   }
 
   function handleResizeEnd(id: string, w: number, h: number, fontSize?: number, x?: number, y?: number) {
-    const newPages = pages.map((p, i) =>
+    const newPages = pagesRef.current.map((p, i) =>
       i === activePage - 1
         ? {
             ...p,
@@ -3751,7 +3909,7 @@ export default function EditorScreen() {
   }
 
   function handleRotateEnd(id: string, rotate: number) {
-    const newPages = pages.map((p, i) =>
+    const newPages = pagesRef.current.map((p, i) =>
       i === activePage - 1
         ? { ...p, items: p.items.map((it) => (it.id === id ? { ...it, rotate } : it)) }
         : p,
@@ -5166,14 +5324,14 @@ export default function EditorScreen() {
                   ? 'My Uploads'
                   : drawerCat === COLLECTIONS_CAT
                     ? 'Collections'
-                    : EDITOR_CATEGORIES.find((c) => c.id === drawerCat)?.label}
+                    : RAIL_TABS.find((c) => c.id === drawerCat)?.label}
               </Text>
             </View>
             {/* Phone landscape is short: search and the shop button share the
                 title row so the item grid gets the height. */}
             {phoneLayout && (
               drawerCat !== UPLOADS_CAT && drawerCat !== COLLECTIONS_CAT ? (
-                <DrawerSearch query={drawerQuery} setQuery={setDrawerQuery} style={styles.drawerSearchHeader} />
+                <DrawerSearch query={drawerQuery} setQuery={setDrawerQuery} favourites={drawerCat === FAVOURITES_CAT} style={styles.drawerSearchHeader} />
               ) : (
                 <View style={{ flex: 1 }} />
               )
@@ -6069,6 +6227,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, overflow: 'hidden', position: 'relative' },
   pageLeft: {},
   pageRight: {},
+  // The average colour of page_paper.jpg, so nothing flashes while it loads.
   paper: { backgroundColor: '#F6EEDD' },
   leather: {
     backgroundColor: '#5A3D26',
@@ -6585,6 +6744,18 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: theme.palette.cream,
+  },
+  // Top left, the one corner NEW and the placed tick leave free.
+  tileHeart: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,253,246,0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tileFlower: { width: '92%', height: '92%' },
   tileNewTag: {

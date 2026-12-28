@@ -49,7 +49,6 @@ export const JOURNAL_FONTS: JournalFont[] = [
   { key: 'rocksalt', label: 'Marker', family: 'RockSalt' },
   // Script / calligraphy
   { key: 'pinyon', label: 'Script', family: 'PinyonScript' },
-  { key: 'ballet', label: 'Ballet', family: 'Ballet' },
   { key: 'lavish', label: 'Flourish', family: 'LavishlyYours' },
   { key: 'league', label: 'Signature', family: 'LeagueScript' },
   // Serif
@@ -64,6 +63,14 @@ export const JOURNAL_FONTS: JournalFont[] = [
   { key: 'metamorphous', label: 'Storybook', family: 'Metamorphous' },
 ];
 
+/**
+ * Faces no longer offered in the picker but still loaded, so words already set
+ * in them keep their look instead of falling back to the default face. Ballet
+ * was retired because its tall capitals are cut off by the text line box.
+ */
+const RETIRED_FONTS: JournalFont[] = [{ key: 'ballet', label: 'Ballet', family: 'Ballet' }];
+
 export function familyForFontKey(key?: string): string {
-  return JOURNAL_FONTS.find((f) => f.key === key)?.family ?? JOURNAL_FONTS[0].family;
+  const font = [...JOURNAL_FONTS, ...RETIRED_FONTS].find((f) => f.key === key);
+  return (font ?? JOURNAL_FONTS[0]).family;
 }
