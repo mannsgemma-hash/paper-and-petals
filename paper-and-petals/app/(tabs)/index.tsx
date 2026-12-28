@@ -527,6 +527,10 @@ function CoverPicker({
                 <Text style={styles.pickerLabel} numberOfLines={1}>{c.label}</Text>
               </Pressable>
             ))}
+            {/* Fill the last row, so its covers line up from the left. */}
+            {Array.from({ length: (3 - (coversFor(size).length % 3)) % 3 }, (_, i) => (
+              <View key={`gap-${i}`} style={styles.pickerItem} />
+            ))}
           </View>
         </ScrollView>
         <Pressable style={styles.pickerCancel} onPress={onClose}>

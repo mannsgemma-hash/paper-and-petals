@@ -28,16 +28,24 @@ export const JOURNAL_COVERS: JournalCoverArt[] = [
   { key: 'wanderlust', label: 'Wanderlust', source: require('../../assets/covers/journal_wanderlust_no_background.png') },
   { key: 'rose', label: 'Rose Garden', source: require('../../assets/covers/journal_rose_no_background.png') },
   { key: 'midnight', label: 'Midnight', source: require('../../assets/covers/journal_midnight_no_background.png') },
+  { key: 'citrusgrove', label: 'Citrus Grove', source: require('../../assets/covers/journal_citrusgrove_no_background.png') },
+  { key: 'mountainpost', label: 'Mountain Post', source: require('../../assets/covers/journal_mountainpost_no_background.png') },
+  { key: 'peachpreserves', label: 'Peach Preserves', source: require('../../assets/covers/journal_peachpreserves_no_background.png') },
+  { key: 'rainydaylibrary', label: 'Rainy Day Library', source: require('../../assets/covers/journal_rainydaylibrary_no_background.png') },
+  { key: 'wildpoppy', label: 'Wild Poppy', source: require('../../assets/covers/journal_wildpoppy_no_background.png') },
+  // Scrapbooks
+  { key: 'bluewillow', label: 'Blue Willow', square: true, source: require('../../assets/covers/journal_bluewillow_no_background.png') },
+  { key: 'forgetmenot', label: 'Forget-Me-Not', square: true, source: require('../../assets/covers/journal_forgetmenot_no_background.png') },
+  { key: 'herbarium', label: 'Herbarium', square: true, source: require('../../assets/covers/journal_herbarium_no_background.png') },
+  { key: 'orchardledger', label: 'Orchard Ledger', square: true, source: require('../../assets/covers/journal_orchardledger_no_background.png') },
+  { key: 'thebeekeeper', label: 'The Beekeeper', square: true, source: require('../../assets/covers/journal_thebeekeeper_no_background.png') },
 ];
 
 /**
- * The covers to offer for a page size: art of the matching shape. Until there
- * is any square art, scrapbooks can wear the tall covers.
+ * The covers to offer for a page size: art of the matching shape.
  */
 export function coversFor(pageSize: PageSizeKey): JournalCoverArt[] {
-  const square = JOURNAL_COVERS.filter((c) => c.square);
-  if (pageSize === 'square' && square.length > 0) return square;
-  return JOURNAL_COVERS.filter((c) => !c.square);
+  return JOURNAL_COVERS.filter((c) => !!c.square === (pageSize === 'square'));
 }
 
 // Covers taken out of the picker. Journals saved with one of these keys show
