@@ -17,7 +17,7 @@ import { Screen } from '../../src/components/Screen';
 import { Wordmark } from '../../src/components/Wordmark';
 import { theme } from '../../src/theme/theme';
 import { useAppStore, type Journal } from '../../src/store/app';
-import { JOURNAL_COVERS, coverSource } from '../../src/data/covers';
+import { coverSource, coversFor } from '../../src/data/covers';
 import type { PageSizeKey } from '../../src/data/pageSizes';
 import { promptOfTheDay } from '../../src/data/prompts';
 import { screen, track } from '../../src/lib/analytics';
@@ -519,9 +519,9 @@ function CoverPicker({
           <Text style={styles.pickerTitle}>Choose a cover</Text>
           <Text style={[styles.pickerSub, compact && { marginBottom: 8 }]}>Tap one to start your new journal.</Text>
           <View style={styles.pickerGrid}>
-            {JOURNAL_COVERS.map((c) => (
+            {coversFor(size).map((c) => (
               <Pressable key={c.key} style={styles.pickerItem} onPress={() => onPick(c.key, size)}>
-                <View style={styles.pickerThumb}>
+                <View style={[styles.pickerThumb, c.square && { aspectRatio: 1 }]}>
                   <Image source={c.source} style={styles.pickerThumbImg} resizeMode="contain" />
                 </View>
                 <Text style={styles.pickerLabel} numberOfLines={1}>{c.label}</Text>

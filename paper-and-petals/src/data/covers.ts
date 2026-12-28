@@ -1,12 +1,16 @@
 // Journal cover art. Each cover is a background-removed PNG of a finished
 // junk-journal front cover; the home shelf and the cover picker both read
 // from this roster. Add a new cover by dropping the PNG into assets/covers/
-// and appending an entry here.
+// and appending an entry here (with `square: true` for scrapbook art).
+
+import type { PageSizeKey } from './pageSizes';
 
 export interface JournalCoverArt {
   key: string;
   label: string;
   source: number;
+  /** Square art, for scrapbook journals. Tall unless set. */
+  square?: boolean;
 }
 
 export const JOURNAL_COVERS: JournalCoverArt[] = [
@@ -26,6 +30,16 @@ export const JOURNAL_COVERS: JournalCoverArt[] = [
   { key: 'midnight', label: 'Midnight', source: require('../../assets/covers/journal_midnight_no_background.png') },
 ];
 
+/**
+ * The covers to offer for a page size: art of the matching shape. Until there
+ * is any square art, scrapbooks can wear the tall covers.
+ */
+export function coversFor(pageSize: PageSizeKey): JournalCoverArt[] {
+  const square = JOURNAL_COVERS.filter((c) => c.square);
+  if (pageSize === 'square' && square.length > 0) return square;
+  return JOURNAL_COVERS.filter((c) => !c.square);
+}
+
 // Covers taken out of the picker. Journals saved with one of these keys show
 // the replacement instead, so nobody's existing journal loses its cover.
 const RETIRED_COVERS: Record<string, string> = {
@@ -40,5 +54,6 @@ export function coverSource(key?: string): number | undefined {
 
 /** A cover key chosen at random — used when a fresh journal has no pick yet. */
 export function randomCoverKey(): string {
-  return JOURNAL_COVERS[Math.floor(Math.random() * JOURNAL_COVERS.length)].key;
+  const tall = coversFor('journal');
+  return tall[Math.floor(Math.random() * tall.length)].key;
 }
