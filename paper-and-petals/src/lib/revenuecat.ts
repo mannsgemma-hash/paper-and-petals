@@ -1,4 +1,5 @@
 import { Platform } from 'react-native'
+import { logCollectionPurchase, logStudioPurchase, logTrialOutcome } from './metaAds'
 
 // react-native-purchases requires a native build; stub gracefully for web/Expo Go
 let Purchases: any = null
@@ -124,6 +125,7 @@ export async function syncEntitlements(): Promise<Entitlements> {
   if (!Purchases) return { studio: false, ownedCollectionIds: [], legacyOwnedItemIds: [] }
   try {
     const info = await Purchases.getCustomerInfo()
+    logTrialOutcome(info?.entitlements?.active?.[STUDIO_ENTITLEMENT])
     return entitlementsFromInfo(info)
   } catch {
     return { studio: false, ownedCollectionIds: [], legacyOwnedItemIds: [] }
@@ -145,7 +147,9 @@ export async function purchaseStudio(plan: StudioPlan): Promise<boolean> {
   const pkg = plan === 'annual' ? current.annual : current.monthly
   if (!pkg) throw new Error('That plan isn’t available right now. Please try the other option.')
   const { customerInfo } = await Purchases.purchasePackage(pkg)
-  return !!customerInfo?.entitlements?.active?.[STUDIO_ENTITLEMENT]
+  const studio = customerInfo?.entitlements?.active?.[STUDIO_ENTITLEMENT]
+  logStudioPurchase(pkg.product, studio)
+  return !!studio
 }
 
 export interface StudioPrices {
@@ -225,9 +229,11 @@ export async function purchaseCollection(collectionId: string, explicitProductId
     )
   }
   const { customerInfo } = await Purchases.purchaseStoreProduct(products[0])
-  return !!customerInfo.nonSubscriptionTransactions?.find(
+  const bought = customerInfo.nonSubscriptionTransactions?.find(
     (t: any) => t.productIdentifier === productId
   )
+  logCollectionPurchase(products[0], bought?.purchaseDate)
+  return !!bought
 }
 
 /**

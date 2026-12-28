@@ -116,6 +116,7 @@ Where things are:
 • Studio: an auto-renewing subscription (monthly or yearly, 7-day free trial) that unlocks every collection. Reached from the Shop, with Terms of Use and Privacy Policy links on the purchase screen.
 • Library: collections the user owns, with high-resolution art to download for printing.
 • Settings: Restore purchases, notification choices, privacy policy and terms.
+• Tracking: the App Tracking Transparency prompt appears when “Begin” is tapped at the end of the welcome screen on first launch (or on the home screen for people updating). It is used only to measure our own ads on Facebook and Instagram.
 
 Notifications: the app does not ask at launch. After the user leaves their first journal it asks, in its own words, whether they'd like to hear about new collections, and shows the iOS permission prompt only if they say yes.
 
@@ -183,15 +184,19 @@ so don't choose the Kids category.
 |---|---|---|
 | Contact info — Name | Yes | App Functionality; Developer's Advertising or Marketing |
 | Contact info — Email address | Yes | App Functionality; Developer's Advertising or Marketing |
-| Purchases — Purchase history | Yes | App Functionality |
+| Purchases — Purchase history | Yes | App Functionality; Developer's Advertising or Marketing |
 | Identifiers — User ID (RevenueCat) | Yes | App Functionality |
-| Identifiers — Device ID (push token) | Yes | App Functionality |
-| Usage data — Product interaction | No | Analytics |
+| Identifiers — Device ID (push token, advertising identifier) | Yes | App Functionality; Developer's Advertising or Marketing |
+| Usage data — Product interaction | Yes | Analytics; Developer's Advertising or Marketing |
+| Usage data — Advertising data | Yes | Developer's Advertising or Marketing |
 | Diagnostics — Crash data, Other diagnostic data | No | App Functionality |
 
-- **Tracking: No.**
+- **Tracking: Yes**, from the first build with the Meta SDK (see `META-ADS.md`).
+  When asked which types are used to track, tick Purchase history, Device ID,
+  Product interaction and Advertising data. Leave Name, Email and User ID off:
+  the app never sends those to Meta.
 - **Not collected:** photos, journal content, location, date of birth.
-- Cross-check against the RevenueCat, PostHog and OneSignal App Store privacy
+- Cross-check against the RevenueCat, PostHog, OneSignal and Meta App Store privacy
   guides before publishing.
 
 ---

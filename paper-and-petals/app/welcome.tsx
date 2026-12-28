@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -20,6 +20,7 @@ import { useAppStore } from '../src/store/app';
 import { markWelcomeComplete } from '../src/lib/storage';
 import { captureSubscriber } from '../src/lib/subscriber';
 import { track } from '../src/lib/analytics';
+import { askToTrack } from '../src/lib/metaAds';
 
 // SCR-02 First-launch Welcome. Brand seal hero + intro form + onboarding CTAs.
 // Only Name is mandatory; email is optional. Ask for nothing the app doesn't use.
@@ -39,7 +40,10 @@ export default function WelcomeScreen() {
     setForm((f) => ({ ...f, [k]: v }));
   const canContinue = form.name.trim().length > 0;
 
-  const finish = () => {
+  const finishing = useRef(false);
+  const finish = async () => {
+    if (finishing.current) return;
+    finishing.current = true;
     const email = form.email.trim();
     track('welcome_completed', { gaveEmail: email.length > 0, consent });
     // Records to RevenueCat; fire-and-forget so the door never waits on the
@@ -48,6 +52,9 @@ export default function WelcomeScreen() {
     setLaunchState('returning');
     // Persist welcome completion so the next launch routes straight home.
     markWelcomeComplete();
+    // Asked here, not over the loading screen, so people know what the app is
+    // first. Waits for the answer so it doesn't sit on top of the home tour.
+    await askToTrack();
     router.replace('/(tabs)');
   };
 
