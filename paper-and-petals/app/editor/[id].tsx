@@ -275,6 +275,9 @@ const BRUSHES: { key: string; label: string }[] = [
  */
 const SELECTION_Z = 100000;
 
+/** How far outside the selected piece (screen px) a drag still picks it up. */
+const GRAB_MARGIN = 16;
+
 /** Height of one layers-panel row. */
 const LAYER_ROW_H = 52;
 
@@ -919,6 +922,8 @@ interface PlacedItemViewProps {
   onTextFit: (id: string, fit: { w?: number; h?: number }) => void;
   onRotateEnd: (id: string, rotate: number) => void;
   onRequestEdit: (id: string) => void;
+  /** The topmost piece under a point on the spread, as a tap would find it. */
+  pieceAt: (x: number, y: number) => PlacedItem | null;
 }
 
 function PlacedItemView({
@@ -931,6 +936,7 @@ function PlacedItemView({
   onTextFit,
   onRotateEnd,
   onRequestEdit,
+  pieceAt,
 }: PlacedItemViewProps) {
   const tx = useSharedValue(item.x);
   const ty = useSharedValue(item.y);
@@ -942,15 +948,21 @@ function PlacedItemView({
   const fontSV = useSharedValue(textFontSize(item));
   const startFont = useSharedValue(textFontSize(item));
 
-  // Sync when item prop changes from undo/redo or external updates
+  // Sync when item prop changes from undo/redo or external updates. Position,
+  // angle and size separately, so saving a new size can't reset an angle that
+  // is still being turned.
   useEffect(() => {
     tx.value = item.x;
     ty.value = item.y;
+  }, [item.x, item.y]);
+  useEffect(() => {
     rot.value = item.rotate;
+  }, [item.rotate]);
+  useEffect(() => {
     itemW.value = item.w;
     itemH.value = item.h;
     fontSV.value = textFontSize(item);
-  }, [item.x, item.y, item.rotate, item.w, item.h, item.fontSize, item.textScale]);
+  }, [item.w, item.h, item.fontSize, item.textScale]);
 
   const startX = useSharedValue(item.x);
   const startY = useSharedValue(item.y);
@@ -1009,92 +1021,119 @@ function PlacedItemView({
     onResizeEnd(item.id, w, finalH, fontSize, x - grow * Math.sin(rad), y + grow * Math.cos(rad));
   };
 
-  // runOnJS(true): run the callback directly on the JS thread so a mouse click
-  // on web reliably re-selects the item.
-  const tapGesture = Gesture.Tap()
-    .maxDeltaX(8)
-    .maxDeltaY(8)
-    .runOnJS(true)
-    .onEnd(() => {
-      // Tapping the selected item again lets it go. Deselecting by finding bare
-      // canvas is fiddly on a full page, and this is where the finger already is.
-      onSelect(isSelected ? null : item.id);
-    });
+  /**
+   * Move, pinch, twist and tap for this piece. Built twice: once on the piece
+   * itself, and once (overSpread) on a clear sheet laid over the whole spread
+   * while the piece is selected. Without the sheet, a touch goes to whichever
+   * piece is on top at that spot, so a finger landing on a neighbour moved the
+   * neighbour instead of the piece being worked on.
+   */
+  function makePieceGesture(overSpread: boolean) {
+    // Positions within the sheet come in spread units on a device, but in screen
+    // px on web.
+    const touchScale = Platform.OS === 'web' ? spreadScale : 1;
+    // runOnJS(true): run the callback directly on the JS thread so a mouse click
+    // on web reliably re-selects the item.
+    const tapGesture = Gesture.Tap()
+      .maxDeltaX(8)
+      .maxDeltaY(8)
+      .runOnJS(true)
+      .onEnd((e) => {
+        const hit = overSpread ? pieceAt(e.x / touchScale, e.y / touchScale) : item;
+        // Tapping the selected item again lets it go. Deselecting by finding bare
+        // canvas is fiddly on a full page, and this is where the finger already is.
+        onSelect(!hit || (isSelected && hit.id === item.id) ? null : hit.id);
+      });
 
-  // Double-tap opens the text editor for text items (Canva-style).
-  const doubleTapGesture = Gesture.Tap()
-    .numberOfTaps(2)
-    .maxDeltaX(8)
-    .maxDeltaY(8)
-    .runOnJS(true)
-    .onEnd(() => {
-      if (item.kind === 'text') onRequestEdit(item.id);
-      else onSelect(isSelected ? null : item.id);
-    });
+    // Double-tap opens the text editor for text items (Canva-style).
+    const doubleTapGesture = Gesture.Tap()
+      .numberOfTaps(2)
+      .maxDeltaX(8)
+      .maxDeltaY(8)
+      .runOnJS(true)
+      .onEnd((e) => {
+        const hit = overSpread ? pieceAt(e.x / touchScale, e.y / touchScale) : item;
+        if (hit?.kind === 'text') onRequestEdit(hit.id);
+        else onSelect(!hit || (isSelected && hit.id === item.id) ? null : hit.id);
+      });
 
-  const panGesture = Gesture.Pan()
-    .minDistance(6)
-    .onBegin(() => {
-      startX.value = tx.value;
-      startY.value = ty.value;
-    })
-    .onUpdate((e) => {
-      tx.value = clampX(startX.value + e.translationX / spreadScale);
-      ty.value = clampY(startY.value + e.translationY / spreadScale);
-    })
-    .onEnd(() => {
-      runOnJS(onMoveEnd)(item.id, tx.value, ty.value);
-    });
+    const panGesture = Gesture.Pan()
+      .minDistance(6)
+      .onTouchesDown((e, manager) => {
+        if (!overSpread || e.numberOfTouches !== 1) return;
+        // A drag that starts away from the selected piece moves nothing. Failing
+        // it here also leaves a second finger free to turn it into a pinch.
+        const rad = (rot.value * Math.PI) / 180;
+        const dx = e.allTouches[0].x / touchScale - tx.value;
+        const dy = e.allTouches[0].y / touchScale - ty.value;
+        const margin = GRAB_MARGIN / spreadScale;
+        const inside =
+          Math.abs(dx * Math.cos(rad) + dy * Math.sin(rad)) <= itemW.value / 2 + margin &&
+          Math.abs(-dx * Math.sin(rad) + dy * Math.cos(rad)) <= itemH.value / 2 + margin;
+        if (!inside) manager.fail();
+      })
+      .onBegin(() => {
+        startX.value = tx.value;
+        startY.value = ty.value;
+      })
+      .onUpdate((e) => {
+        tx.value = clampX(startX.value + e.translationX / spreadScale);
+        ty.value = clampY(startY.value + e.translationY / spreadScale);
+      })
+      .onEnd(() => {
+        runOnJS(onMoveEnd)(item.id, tx.value, ty.value);
+      });
 
-  // Two-finger pinch to resize (primary on touch); the corner handles are the
-  // mouse-friendly path. Selecting on begin shows the frame as you pinch.
-  const pinchGesture = Gesture.Pinch()
-    .onBegin(() => {
-      startW.value = itemW.value;
-      startH.value = itemH.value;
-      startFont.value = fontSV.value;
-      runOnJS(setGestureBusy)(true);
-      runOnJS(onSelect)(item.id);
-    })
-    .onUpdate((e) => {
-      // One factor for both sides, clamped as a whole (like the corners), so a
-      // pinch that hits the size limit stops rather than distorting the piece.
-      // Text is limited by its lettering size, not the box's.
-      const fMin = isTextItem
-        ? TEXT_MIN_FONT / startFont.value
-        : MIN_ITEM_SIZE / Math.min(startW.value, startH.value);
-      const fMax = isTextItem
-        ? Math.min(TEXT_MAX_FONT / startFont.value, MAX_ITEM_SIZE / startW.value)
-        : MAX_ITEM_SIZE / Math.max(startW.value, startH.value);
-      const f = Math.max(fMin, Math.min(fMax, e.scale));
-      itemW.value = startW.value * f;
-      itemH.value = startH.value * f;
-      if (isTextItem) fontSV.value = startFont.value * f;
-    })
-    .onEnd(() => {
-      runOnJS(onResizeEnd)(item.id, itemW.value, itemH.value, isTextItem ? fontSV.value : undefined);
-    })
-    .onFinalize(() => {
-      runOnJS(setGestureBusy)(false);
-    });
+    // Two-finger pinch to resize (primary on touch); the corner handles are the
+    // mouse-friendly path. Selecting on begin shows the frame as you pinch.
+    const pinchGesture = Gesture.Pinch()
+      .onBegin(() => {
+        startW.value = itemW.value;
+        startH.value = itemH.value;
+        startFont.value = fontSV.value;
+        runOnJS(setGestureBusy)(true);
+        runOnJS(onSelect)(item.id);
+      })
+      .onUpdate((e) => {
+        // One factor for both sides, clamped as a whole (like the corners), so a
+        // pinch that hits the size limit stops rather than distorting the piece.
+        // Text is limited by its lettering size, not the box's.
+        const fMin = isTextItem
+          ? TEXT_MIN_FONT / startFont.value
+          : MIN_ITEM_SIZE / Math.min(startW.value, startH.value);
+        const fMax = isTextItem
+          ? Math.min(TEXT_MAX_FONT / startFont.value, MAX_ITEM_SIZE / startW.value)
+          : MAX_ITEM_SIZE / Math.max(startW.value, startH.value);
+        const f = Math.max(fMin, Math.min(fMax, e.scale));
+        itemW.value = startW.value * f;
+        itemH.value = startH.value * f;
+        if (isTextItem) fontSV.value = startFont.value * f;
+      })
+      .onEnd(() => {
+        runOnJS(onResizeEnd)(item.id, itemW.value, itemH.value, isTextItem ? fontSV.value : undefined);
+      })
+      .onFinalize(() => {
+        runOnJS(setGestureBusy)(false);
+      });
 
-  const rotationGesture = Gesture.Rotation()
-    .onBegin(() => {
-      startRot.value = rot.value;
-    })
-    .onUpdate((e) => {
-      const rawDeg = startRot.value + (e.rotation * 180) / Math.PI;
-      const snapped = Math.round(rawDeg / 15) * 15;
-      rot.value = Math.abs(rawDeg - snapped) < 3 ? snapped : rawDeg;
-    })
-    .onEnd(() => {
-      runOnJS(onRotateEnd)(item.id, rot.value);
-    });
+    const rotationGesture = Gesture.Rotation()
+      .onBegin(() => {
+        startRot.value = rot.value;
+      })
+      .onUpdate((e) => {
+        const rawDeg = startRot.value + (e.rotation * 180) / Math.PI;
+        const snapped = Math.round(rawDeg / 15) * 15;
+        rot.value = Math.abs(rawDeg - snapped) < 3 ? snapped : rawDeg;
+      })
+      .onEnd(() => {
+        runOnJS(onRotateEnd)(item.id, rot.value);
+      });
 
-  const composed = Gesture.Race(
-    Gesture.Simultaneous(pinchGesture, rotationGesture),
-    Gesture.Simultaneous(Gesture.Exclusive(doubleTapGesture, tapGesture), panGesture),
-  );
+    return Gesture.Race(
+      Gesture.Simultaneous(pinchGesture, rotationGesture),
+      Gesture.Simultaneous(Gesture.Exclusive(doubleTapGesture, tapGesture), panGesture),
+    );
+  }
 
   // ── Handle drag state (one drag at a time, so one pair is enough) ──────────
   // Start vector: handle position relative to the item center, in screen px.
@@ -1391,7 +1430,7 @@ function PlacedItemView({
   return (
     <>
     <Animated.View style={[baseGeom, { zIndex: item.z }, animStyle]}>
-      <GestureDetector gesture={composed}>
+      <GestureDetector gesture={makePieceGesture(false)}>
         <Animated.View
           style={[styles.itemFill, item.flipX && { transform: [{ scaleX: -1 }] }]}
         >
@@ -1514,9 +1553,18 @@ function PlacedItemView({
 
     </Animated.View>
 
+      {/* While selected, this piece owns every touch on the spread: a clear
+          sheet above all the art and below the controls. Taps still pick
+          whichever piece is under the finger. */}
+      {isSelected && (
+        <GestureDetector gesture={makePieceGesture(true)}>
+          <Animated.View style={[StyleSheet.absoluteFill, { zIndex: SELECTION_Z - 1 }]} />
+        </GestureDetector>
+      )}
+
       {/* Controls, as a sibling of the item so they clear every other layer.
-          box-none: only the handles themselves take touches, so a tap in the
-          middle still reaches the item underneath. */}
+          box-none: only the handles themselves take touches, so a touch in the
+          middle reaches the sheet beneath. */}
       {isSelected && (
         <Animated.View style={[baseGeom, { zIndex: SELECTION_Z }, overlayStyle]} pointerEvents="box-none">
           {/* Selection frame */}
@@ -2658,6 +2706,21 @@ function SpreadView({
   const isLastPage = activePage === pages.length;
   const items = pages[activePage - 1]?.items ?? [];
 
+  const pieceAt = (x: number, y: number) => {
+    let top: PlacedItem | null = null;
+    for (const it of items) {
+      const rad = (it.rotate * Math.PI) / 180;
+      const dx = x - it.x;
+      const dy = y - it.y;
+      const inside =
+        Math.abs(dx * Math.cos(rad) + dy * Math.sin(rad)) <= it.w / 2 &&
+        Math.abs(-dx * Math.sin(rad) + dy * Math.cos(rad)) <= it.h / 2;
+      // Equal depths: the later piece is drawn on top.
+      if (inside && (!top || it.z >= top.z)) top = it;
+    }
+    return top;
+  };
+
   return (
     <View style={styles.spreadInner}>
       {/* Left page */}
@@ -2694,6 +2757,7 @@ function SpreadView({
             onTextFit={onTextFit}
             onRotateEnd={onRotateEnd}
             onRequestEdit={onRequestEdit}
+            pieceAt={pieceAt}
           />
         ))}
       </View>
@@ -3649,6 +3713,10 @@ export default function EditorScreen() {
 
   // ── History helpers ───────────────────────────────────────────────────────
   function pushHistory(newPages: PageState[]) {
+    // Straight away, not on the next render: a pinch with a twist ends as two
+    // commits in a row (size, then angle), and the second has to build on the
+    // first or the new size is thrown away.
+    pagesRef.current = newPages;
     setHistory((prevHistory) => {
       const trimmed = prevHistory.slice(0, historyIdx + 1);
       const next = [...trimmed, newPages].slice(-60);
@@ -3735,7 +3803,7 @@ export default function EditorScreen() {
 
   // ── Item handlers ─────────────────────────────────────────────────────────
   function handleMoveEnd(id: string, x: number, y: number) {
-    const newPages = pages.map((p, i) =>
+    const newPages = pagesRef.current.map((p, i) =>
       i === activePage - 1
         ? { ...p, items: p.items.map((it) => (it.id === id ? { ...it, x, y } : it)) }
         : p,
@@ -3745,7 +3813,7 @@ export default function EditorScreen() {
   }
 
   function handleResizeEnd(id: string, w: number, h: number, fontSize?: number, x?: number, y?: number) {
-    const newPages = pages.map((p, i) =>
+    const newPages = pagesRef.current.map((p, i) =>
       i === activePage - 1
         ? {
             ...p,
@@ -3825,7 +3893,7 @@ export default function EditorScreen() {
   }
 
   function handleRotateEnd(id: string, rotate: number) {
-    const newPages = pages.map((p, i) =>
+    const newPages = pagesRef.current.map((p, i) =>
       i === activePage - 1
         ? { ...p, items: p.items.map((it) => (it.id === id ? { ...it, rotate } : it)) }
         : p,
