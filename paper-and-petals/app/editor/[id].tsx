@@ -1659,9 +1659,27 @@ function LeatherCover({ side }: { side: 'left' | 'right' }) {
 
 // ─── PaperPage ────────────────────────────────────────────────────────────────
 
+const PAGE_PAPER = require('../../assets/brand/page_paper.jpg');
+
 function PaperPage({ pageNo }: { pageNo: number }) {
   return (
     <View style={[styles.page, styles.paper]}>
+      {/* Turned a different way on each of four pages in a row. Facing pages are
+          half a turn apart, so they never mirror each other across the spine.
+          Downscaling off for the same reason as placed pieces: the spread is
+          magnified by a transform and would look soft. */}
+      <ExpoImage
+        source={PAGE_PAPER}
+        style={[
+          StyleSheet.absoluteFill,
+          { transform: [{ scaleX: pageNo % 2 ? 1 : -1 }, { scaleY: pageNo % 4 === 3 || pageNo % 4 === 0 ? 1 : -1 }] },
+        ]}
+        contentFit="cover"
+        allowDownscaling={false}
+        cachePolicy="memory-disk"
+        pointerEvents="none"
+        accessible={false}
+      />
       <Text style={styles.pageNo}>{pageNo}</Text>
     </View>
   );
@@ -6055,6 +6073,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, height: SPREAD_H, overflow: 'hidden', position: 'relative' },
   pageLeft: {},
   pageRight: {},
+  // The average colour of page_paper.jpg, so nothing flashes while it loads.
   paper: { backgroundColor: '#F6EEDD' },
   leather: {
     backgroundColor: '#5A3D26',
