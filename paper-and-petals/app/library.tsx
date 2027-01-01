@@ -17,6 +17,7 @@ import { useAppStore } from '../src/store/app';
 import { SHOP_TONES, type Collection } from '../src/data/shop';
 import { fetchCatalogue } from '../src/services/content';
 import { screen, track } from '../src/lib/analytics';
+import { useCollectionPrice } from '../src/lib/prices';
 import { downloadCollectionZip } from '../src/lib/downloads';
 import { purchaseCollection } from '../src/lib/revenuecat';
 
@@ -34,6 +35,7 @@ export default function LibraryScreen() {
   const collections = useAppStore((s) => s.collections);
   const setCollections = useAppStore((s) => s.setCollections);
   const setShopItems = useAppStore((s) => s.setShopItems);
+  const priceOf = useCollectionPrice();
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
@@ -82,11 +84,11 @@ export default function LibraryScreen() {
   const onBuyToOwn = (c: Collection) => {
     Alert.alert(
       'Own this collection',
-      `${c.name} — $${c.price.toFixed(2)} one-time.\n\nIt stays yours forever (even if Studio ends), and you can download the high-res art for printing.`,
+      `${c.name} — ${priceOf(c)} one-time.\n\nIt stays yours forever (even if Studio ends), and you can download the high-res art for printing.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: `Buy for $${c.price.toFixed(2)}`,
+          text: `Buy for ${priceOf(c)}`,
           onPress: async () => {
             setBusyId(c.id);
             try {
@@ -244,7 +246,7 @@ export default function LibraryScreen() {
                     ) : (
                       <>
                         <Feather name="download" size={14} color={theme.palette.forest} />
-                        <Text style={styles.ownBtnText}>Own · ${c.price.toFixed(2)}</Text>
+                        <Text style={styles.ownBtnText}>Own · {priceOf(c)}</Text>
                       </>
                     )}
                   </Pressable>

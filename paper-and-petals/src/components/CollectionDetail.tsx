@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../theme/theme';
 import { SHOP_CATEGORIES, SHOP_TONES, type Collection, type CollectionItemRef } from '../data/shop';
 import { track } from '../lib/analytics';
+import { useCollectionPrice } from '../lib/prices';
 import { getStudioPrices, type StudioPrices } from '../lib/revenuecat';
 import { downloadCollectionZip } from '../lib/downloads';
 import { thumbSource, PREVIEW_PX } from '../lib/images';
@@ -27,8 +28,6 @@ export type CollectionStatus = 'free' | 'owned' | 'studio' | 'buy';
 /** Pop-ups may turn with the phone (RN's Modal defaults to portrait only on iPhone). */
 export const ORIENTATIONS: ('portrait' | 'landscape')[] = ['portrait', 'landscape'];
 
-/** Never let a malformed price take the screen down — show it or show nothing. */
-export const money = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(2) : '—');
 
 /** Collection cover — the Sanity cover image, or a tinted collage of member icons. */
 export function CollectionArt({ collection, large }: { collection: Collection; large?: boolean }) {
@@ -185,6 +184,7 @@ export function CollectionDetail({
   onUnlockStudio: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const priceOf = useCollectionPrice();
   // Studio's live price in the shopper's currency. Left off until it loads, so
   // the button never quotes a price the App Store won't charge.
   const [studioPrices, setStudioPrices] = useState<StudioPrices | null>(null);
@@ -232,7 +232,7 @@ export function CollectionDetail({
         >
           <Feather name="shopping-bag" size={15} color={theme.palette.cream} />
           <Text style={styles.buyGreenText}>
-            {purchasing ? 'Adding…' : `Buy this collection · $${money(collection.price)}`}
+            {purchasing ? 'Adding…' : `Buy this collection · ${priceOf(collection)}`}
           </Text>
         </Pressable>
         <Text style={styles.buyNote}>Yours to keep, with the high-res art to download and print.</Text>
@@ -270,7 +270,7 @@ export function CollectionDetail({
         >
           <Feather name="download" size={13} color={theme.palette.forest} />
           <Text style={styles.ownForPrintText}>
-            {purchasing ? 'Adding…' : `Own it to download & print · $${money(collection.price)}`}
+            {purchasing ? 'Adding…' : `Own it to download & print · ${priceOf(collection)}`}
           </Text>
         </Pressable>
         <Text style={styles.ownForPrintNote}>

@@ -16,7 +16,7 @@ import { Feather } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../src/components/Screen';
-import { CollectionArt, CollectionDetail, ORIENTATIONS, money, type CollectionStatus } from '../../src/components/CollectionDetail';
+import { CollectionArt, CollectionDetail, ORIENTATIONS, type CollectionStatus } from '../../src/components/CollectionDetail';
 import { theme } from '../../src/theme/theme';
 import { useAppStore } from '../../src/store/app';
 import {
@@ -29,6 +29,7 @@ import {
 import { fetchCatalogue } from '../../src/services/content';
 import { screen, track } from '../../src/lib/analytics';
 import { purchaseCollection } from '../../src/lib/revenuecat';
+import { useCollectionPrice } from '../../src/lib/prices';
 import { downloadCollectionZip } from '../../src/lib/downloads';
 import { thumbSource, PREVIEW_PX } from '../../src/lib/images';
 import { matchesWords, searchWords } from '../../src/lib/search';
@@ -112,14 +113,18 @@ export default function ShopScreen() {
     c.free ? 'free' : ownedCollections[c.id] ? 'owned' : hasStudio ? 'studio' : 'buy';
 
   // Cheapest collection still to buy, for "From $5.99 each" in the two-ways
-  // panel. Null when there's nothing to buy or no sane price to quote.
-  const fromPrice = useMemo(() => {
-    const prices = collections
-      .filter((c) => !c.free && !ownedCollections[c.id])
-      .map((c) => c.price)
-      .filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
-    return prices.length ? Math.min(...prices) : null;
-  }, [collections, ownedCollections]);
+  // panel. Once the store answers only its prices count, as amounts in two
+  // currencies can't be compared. Null when there's nothing to buy.
+  const priceOf = useCollectionPrice();
+  const storePrices = useAppStore((s) => s.storePrices);
+  const cheapest = useMemo(() => {
+    const buyable = collections.filter((c) => !c.free && !ownedCollections[c.id]);
+    const inStore = buyable.filter((c) => storePrices[c.id]);
+    const amount = (c: Collection) => storePrices[c.id]?.amount ?? c.price;
+    return (inStore.length ? inStore : buyable)
+      .filter((c) => Number.isFinite(amount(c)) && amount(c) > 0)
+      .sort((a, b) => amount(a) - amount(b))[0];
+  }, [collections, ownedCollections, storePrices]);
 
   // "Buy a collection" scrolls down to the grid.
   const scrollRef = useRef<ScrollView>(null);
@@ -249,7 +254,7 @@ export default function ShopScreen() {
               <View style={styles.studioBannerText}>
                 <Text style={styles.studioBannerTitle}>Buy a collection</Text>
                 <Text style={styles.studioBannerSub}>
-                  {fromPrice != null ? `From $${money(fromPrice)} each. ` : ''}Yours to keep, with the art to print.
+                  {cheapest ? `From ${priceOf(cheapest)} each. ` : ''}Yours to keep, with the art to print.
                 </Text>
               </View>
               <Feather name="chevron-down" size={20} color={theme.palette.forest} />
@@ -452,7 +457,7 @@ function ItemArt({ item, large }: { item: ShopItem; large?: boolean }) {
 
 // ─── Cards ───────────────────────────────────────────────────────────────────────
 
-function CollectionStatusPill({ status, price }: { status: CollectionStatus; price: number }) {
+function CollectionStatusPill({ status, price }: { status: CollectionStatus; price: string }) {
   if (status === 'free') {
     return (
       <View style={styles.freeTag}>
@@ -479,7 +484,7 @@ function CollectionStatusPill({ status, price }: { status: CollectionStatus; pri
   // Say "Buy" on the card itself: a bare price read as a label, not an offer.
   return (
     <View style={styles.priceTag}>
-      <Text style={styles.priceText}>Buy · ${money(price)}</Text>
+      <Text style={styles.priceText}>Buy · {price}</Text>
     </View>
   );
 }
@@ -493,6 +498,7 @@ function CollectionCard({
   status: CollectionStatus;
   onOpen: () => void;
 }) {
+  const priceOf = useCollectionPrice();
   return (
     <Pressable
       onPress={onOpen}
@@ -511,7 +517,7 @@ function CollectionCard({
           {collection.name}
         </Text>
         <View style={styles.cardFoot}>
-          <CollectionStatusPill status={status} price={collection.price} />
+          <CollectionStatusPill status={status} price={priceOf(collection)} />
           <Text style={styles.pcs}>{collection.pieceCount} PCS</Text>
         </View>
       </View>
