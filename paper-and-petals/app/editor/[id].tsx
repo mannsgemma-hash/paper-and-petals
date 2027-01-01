@@ -53,7 +53,9 @@ import { Button } from '../../src/components/Button';
 import { theme } from '../../src/theme/theme';
 import { JOURNAL_FONTS, familyForFontKey } from '../../src/theme/fonts';
 import { useAppStore } from '../../src/store/app';
-import { DRAWER_CATEGORIES, SHOP_TONES, ShopItem, isItemUnlocked } from '../../src/data/shop';
+import { CollectionDetail } from '../../src/components/CollectionDetail';
+import { purchaseCollection } from '../../src/lib/revenuecat';
+import { DRAWER_CATEGORIES, SHOP_TONES, ShopItem, isItemUnlocked, type Collection } from '../../src/data/shop';
 import type { Upload } from '../../src/lib/uploads';
 import { persistUploadFile, deleteUploadFile } from '../../src/lib/uploadFiles';
 import { JOURNAL_TEMPLATES, type JournalTemplate } from '../../src/data/templates';
@@ -2035,8 +2037,24 @@ const COLLECTIONS_CAT = 'collections';
 /** Tiles mounted per page in the item drawer (see visibleItems). */
 const DRAWER_PAGE = 30;
 
+/** Locked pieces, one from each collection in turn, newest collection first. */
+function spreadByCollection(items: ShopItem[], collections: { id: string }[]): ShopItem[] {
+  const groups = new Map<string, ShopItem[]>(collections.map((c) => [c.id, []]));
+  items.forEach((it) => groups.get(it.collectionIds[0])?.push(it));
+  const lists = [...groups.values()].filter((g) => g.length);
+  const out: ShopItem[] = [];
+  for (let i = 0; lists.some((g) => i < g.length); i++) lists.forEach((g) => g[i] && out.push(g[i]));
+  return out;
+}
+
 function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload, placeUpload, hoveredCategory, setHoveredCategory, query, setQuery, searchInHeader, open, added }: DrawerBodyProps) {
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+  const router = useRouter();
+  const win = useWindowDimensions();
+  /** The collection window opened from a locked piece. */
+  const [lockedOpenId, setLockedOpenId] = useState<string | null>(null);
+  const [purchasing, setPurchasing] = useState(false);
+  const markCollectionOwned = useAppStore((s) => s.markCollectionOwned);
   // The category rail is taller than a phone in landscape. It scrolls, and a
   // chevron at the foot says so until the last tab is in view.
   const [railBox, setRailBox] = useState(0);
@@ -2140,6 +2158,23 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
   const collectionItems = openCollection ? itemsInCollection(openCollection.id) : [];
 
   const q = query.trim().toLowerCase();
+  // Paid pieces the person can't place yet. They carry straight on after the
+  // ones they can use, with only a small lock to tell them apart: a divider or
+  // heading reads as the end of the list. Not mixed in, because only ~1 piece
+  // in 20 is free and those would be buried.
+  const lockedItems = useMemo(() => {
+    if (hasStudio || uploadsMode || collectionsMode || favouritesMode) return [];
+    const words = searchWords(q);
+    return spreadByCollection(
+      shopItems.filter(
+        (it) =>
+          it.category !== 'collections' &&
+          (q ? matchesWords(words, [it.name, it.category, ...(it.tags ?? [])]) : it.category === drawerCat) &&
+          !isItemUnlocked(it, ownedCollections, hasStudio, legacyOwnedItems),
+      ),
+      collections,
+    );
+  }, [shopItems, collections, drawerCat, q, hasStudio, ownedCollections, legacyOwnedItems, uploadsMode, collectionsMode, favouritesMode]);
   // Hearted pieces the person can place now, newest heart first. One from a
   // collection that is no longer unlocked keeps its heart but isn't listed.
   const favouriteItems = favouritesMode
@@ -2177,6 +2212,8 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
   // Owning a free collection can mean hundreds of pieces in one category, and
   // this is a plain ScrollView that mounts every tile it is handed.
   const visibleItems = allVisibleItems.slice(0, drawerShown);
+  const visibleLocked = lockedItems.slice(0, drawerShown - visibleItems.length);
+  const tileCount = allVisibleItems.length + lockedItems.length;
 
   // Recently used — only when not searching and we have history. Favourites
   // is already a short list, so it starts straight away.
@@ -2265,10 +2302,103 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
     );
   };
 
+  const openLocked = (item: ShopItem) => {
+    const id = item.collectionIds[0];
+    track('locked_piece_opened', { itemId: item.id, collectionId: id });
+    setLockedOpenId(id);
+  };
+
+  /** A row in the Collections tab. A locked one opens its collection window. */
+  const renderCollectionRow = (c: Collection) => {
+    const locked = !ownedCollectionList.includes(c);
+    const count = locked ? c.pieceCount : itemsInCollection(c.id).length;
+    return (
+      <Pressable
+        key={c.id}
+        style={styles.colRow}
+        onPress={() => {
+          if (!locked) return setOpenCollectionId(c.id);
+          track('locked_collection_opened', { collectionId: c.id });
+          setLockedOpenId(c.id);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={locked ? `${c.name}, locked. See the collection` : c.name}
+      >
+        <View style={styles.colRowThumb}>
+          {c.cover ? (
+            <Image source={thumbSource(c.cover)} style={styles.colRowImg} resizeMode="cover" />
+          ) : (
+            <Feather name="package" size={16} color={theme.color.fg3} />
+          )}
+        </View>
+        <View style={styles.colRowText}>
+          <Text style={styles.colRowName} numberOfLines={1}>{c.name}</Text>
+          <Text style={styles.colRowCount}>{count} pieces</Text>
+        </View>
+        <Feather name={locked ? 'lock' : 'chevron-right'} size={locked ? 14 : 16} color={theme.color.fg3} />
+      </Pressable>
+    );
+  };
+
+  const buyLocked = async (c: Collection) => {
+    setPurchasing(true);
+    try {
+      if (await purchaseCollection(c.id, c.productId)) {
+        markCollectionOwned(c.id);
+        track('collection_purchased', { collectionId: c.id, price: c.price, source: 'editor_drawer' });
+        setLockedOpenId(null);
+        Alert.alert('Added to your shelf', `${c.name} is yours. Its pieces are ready to use here.`);
+      }
+    } catch (e: any) {
+      Alert.alert('Purchase unavailable', e?.message ?? 'Please try again in a moment.');
+    } finally {
+      setPurchasing(false);
+    }
+  };
+
+  const renderLocked = (item: ShopItem) => (
+    <Pressable
+      key={'locked-' + item.id}
+      style={[styles.tile, { backgroundColor: theme.palette.cream }]}
+      onPress={() => openLocked(item)}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.name}, locked. See the collection`}
+    >
+      {item.flowerAsset ? (
+        <ExpoImage
+          source={drawerThumbSource(item.flowerAsset)}
+          style={styles.tileFlower}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          recyclingKey={item.id}
+          transition={120}
+        />
+      ) : (
+        <Feather name={item.glyph as any} size={28} color={theme.color.fg3} />
+      )}
+      <View style={styles.lockedBadge} pointerEvents="none">
+        <Feather name="lock" size={10} color={theme.palette.forest} />
+      </View>
+    </Pressable>
+  );
+
   return (
     <View style={styles.drawerBody}>
+      <CollectionDetail
+        collection={collections.find((c) => c.id === lockedOpenId) ?? null}
+        status="buy"
+        purchasing={purchasing}
+        narrow={win.width < 680}
+        compact={win.width < 680 || win.height < 500}
+        onClose={() => setLockedOpenId(null)}
+        onBuy={buyLocked}
+        onUnlockStudio={() => {
+          setLockedOpenId(null);
+          router.push('/studio');
+        }}
+      />
       {collectionsMode ? (
-        // Browse by collection: the set you bought, then its pieces. Same tiles
+        // Browse by collection: pick a set, then its pieces. Same tiles
         // as everywhere else, grouped the way the shop sells them.
         <View style={styles.drawerLeft}>
           {openCollection ? (
@@ -2304,38 +2434,18 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
             </>
           ) : (
             <ScrollView>
-              {ownedCollectionList.length === 0 ? (
+              {collections.length === 0 ? (
                 <View style={styles.drawerEmptyInner}>
                   <Feather name="package" size={22} color={theme.color.fg4} />
                   <Text style={styles.drawerEmptyText}>No collections yet</Text>
-                  <Text style={styles.drawerEmptyHint}>
-                    Visit the shop to add a collection to your shelf
-                  </Text>
+                  <Text style={styles.drawerEmptyHint}>Check back when you’re online</Text>
                 </View>
               ) : (
-                ownedCollectionList.map((c) => {
-                  const count = itemsInCollection(c.id).length;
-                  return (
-                    <Pressable
-                      key={c.id}
-                      style={styles.colRow}
-                      onPress={() => setOpenCollectionId(c.id)}
-                    >
-                      <View style={styles.colRowThumb}>
-                        {c.cover ? (
-                          <Image source={thumbSource(c.cover)} style={styles.colRowImg} resizeMode="cover" />
-                        ) : (
-                          <Feather name="package" size={16} color={theme.color.fg3} />
-                        )}
-                      </View>
-                      <View style={styles.colRowText}>
-                        <Text style={styles.colRowName} numberOfLines={1}>{c.name}</Text>
-                        <Text style={styles.colRowCount}>{count} pieces</Text>
-                      </View>
-                      <Feather name="chevron-right" size={16} color={theme.color.fg3} />
-                    </Pressable>
-                  );
-                })
+                // Every collection: the ones they can use first, then the rest.
+                [
+                  ...ownedCollectionList,
+                  ...collections.filter((c) => !ownedCollectionList.includes(c)),
+                ].map(renderCollectionRow)
               )}
             </ScrollView>
           )}
@@ -2346,7 +2456,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
         {!searchInHeader && <DrawerSearch query={query} setQuery={setQuery} favourites={favouritesMode} />}
 
         {/* Item grid */}
-        <ScrollView contentContainerStyle={visibleItems.length === 0 ? styles.drawerEmpty : undefined}>
+        <ScrollView contentContainerStyle={tileCount === 0 ? styles.drawerEmpty : undefined}>
           {/* Recently used */}
           {recents.length > 0 && (
             <>
@@ -2359,7 +2469,7 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
             </>
           )}
 
-          {visibleItems.length === 0 ? (
+          {tileCount === 0 ? (
             <View style={styles.drawerEmptyInner}>
               <Feather name={emptyState.icon} size={22} color={theme.color.fg4} />
               <Text style={styles.drawerEmptyText}>{emptyState.text}</Text>
@@ -2367,14 +2477,17 @@ function DrawerBody({ shopItems, drawerCat, setDrawerCat, placeItem, pickUpload,
             </View>
           ) : (
             <>
-              <View style={styles.drawerGrid}>{visibleItems.map((it) => renderTile(it))}</View>
-              {allVisibleItems.length > visibleItems.length && (
+              <View style={styles.drawerGrid}>
+                {visibleItems.map((it) => renderTile(it))}
+                {visibleLocked.map(renderLocked)}
+              </View>
+              {tileCount > drawerShown && (
                 <Pressable
                   style={styles.drawerMore}
                   onPress={() => setDrawerShown((n) => n + DRAWER_PAGE)}
                 >
                   <Text style={styles.drawerMoreText}>
-                    Show more · {allVisibleItems.length - visibleItems.length} left
+                    Show more · {tileCount - drawerShown} left
                   </Text>
                   <Feather name="chevron-down" size={15} color={theme.palette.forest} />
                 </Pressable>
@@ -6676,6 +6789,19 @@ const styles = StyleSheet.create({
     padding: 14,
   },
   drawerEmpty: { flexGrow: 1 },
+  lockedBadge: {
+    position: 'absolute',
+    right: 4,
+    bottom: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,253,246,0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(78,102,82,0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   drawerMore: {
     flexDirection: 'row',
     alignItems: 'center',
