@@ -16,6 +16,7 @@ import { useAppStore } from '../src/store/app';
 import { STUDIO_PRICING } from '../src/data/shop';
 import {
   getStudioPrices,
+  logPaywallShown,
   purchaseStudio,
   restorePurchases,
   type StudioPlan,
@@ -70,6 +71,7 @@ export default function StudioScreen() {
 
   useEffect(() => {
     screen('Studio');
+    if (!useAppStore.getState().hasStudio) void logPaywallShown();
     // Runs however Studio closes (X button or swipe down). If they didn't
     // subscribe, gently point them to buying a single collection instead.
     return () => {

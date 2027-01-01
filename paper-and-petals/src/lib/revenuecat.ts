@@ -1,5 +1,6 @@
 import { Platform } from 'react-native'
 import { logCollectionPurchase, logStudioPurchase, logTrialOutcome } from './metaAds'
+import { loadPrefs } from './storage'
 
 // react-native-purchases requires a native build; stub gracefully for web/Expo Go
 let Purchases: any = null
@@ -183,6 +184,23 @@ export async function getStudioPrices(): Promise<StudioPrices | null> {
   } catch {
     return null
   }
+}
+
+/**
+ * Tell RevenueCat the Studio screen was shown to someone who could subscribe, so
+ * its paywall charts can compare views with trials. Call once per opening.
+ * Respects the usage analytics switch in Settings; no-ops without the store.
+ */
+export async function logPaywallShown() {
+  try {
+    if (!Purchases || !(await loadPrefs()).analytics) return
+    // Offline still counts as a view, just without the offering attached.
+    const offerings = await Purchases.getOfferings().catch(() => null)
+    await Purchases.trackCustomPaywallImpression({
+      paywallId: 'studio',
+      offeringId: offerings?.current?.identifier ?? null,
+    })
+  } catch {}
 }
 
 /** "30%" when annual beats 12 × monthly by at least 5%, otherwise null. */
