@@ -1,5 +1,6 @@
 import { Platform } from 'react-native'
 import { logCollectionPurchase, logStudioPurchase, logTrialOutcome } from './metaAds'
+import { loadPrefs } from './storage'
 
 // react-native-purchases requires a native build; stub gracefully for web/Expo Go
 let Purchases: any = null
@@ -32,6 +33,11 @@ const LEGACY_PACK_PREFIX = 'com.paperandpetals.pack.'
 // the reverse also accepts any older hyphenated product ids unchanged.
 function collectionProductId(collectionId: string): string {
   return `${COLLECTION_PREFIX}${COLLECTION_SERIES}.${collectionId.replace(/-/g, '_')}`
+}
+
+/** The product set on the collection in Sanity, else the one its id implies. */
+function storeProductId(collectionId: string, explicitProductId?: string): string {
+  return explicitProductId?.trim() || collectionProductId(collectionId)
 }
 
 export type StudioPlan = 'monthly' | 'annual'
@@ -185,6 +191,23 @@ export async function getStudioPrices(): Promise<StudioPrices | null> {
   }
 }
 
+/**
+ * Tell RevenueCat the Studio screen was shown to someone who could subscribe, so
+ * its paywall charts can compare views with trials. Call once per opening.
+ * Respects the usage analytics switch in Settings; no-ops without the store.
+ */
+export async function logPaywallShown() {
+  try {
+    if (!Purchases || !(await loadPrefs()).analytics) return
+    // Offline still counts as a view, just without the offering attached.
+    const offerings = await Purchases.getOfferings().catch(() => null)
+    await Purchases.trackCustomPaywallImpression({
+      paywallId: 'studio',
+      offeringId: offerings?.current?.identifier ?? null,
+    })
+  } catch {}
+}
+
 /** "30%" when annual beats 12 × monthly by at least 5%, otherwise null. */
 export function annualSaving(monthlyPrice: number, annualPrice: number): string | null {
   if (!(monthlyPrice > 0) || !(annualPrice > 0)) return null
@@ -201,6 +224,33 @@ function formatPrice(amount: number, currencyCode?: string): string {
   }
 }
 
+export interface StorePrice {
+  /** Ready to show, in the shopper's own currency, e.g. "£5.99". */
+  label: string
+  amount: number
+}
+
+/**
+ * Live App Store prices for the paid collections, by collection id. Anything the
+ * store doesn't return (no store, offline, product not approved yet) is left out.
+ */
+export async function getCollectionPrices(
+  collections: { id: string; free: boolean; productId?: string }[],
+): Promise<Record<string, StorePrice>> {
+  const idByProduct = new Map(
+    collections.filter((c) => !c.free).map((c) => [storeProductId(c.id, c.productId), c.id]),
+  )
+  const prices: Record<string, StorePrice> = {}
+  if (!Purchases || idByProduct.size === 0) return prices
+  try {
+    for (const product of await Purchases.getProducts([...idByProduct.keys()])) {
+      const id = idByProduct.get(product.identifier)
+      if (id && product.priceString) prices[id] = { label: product.priceString, amount: product.price }
+    }
+  } catch {}
+  return prices
+}
+
 /**
  * Buy a single collection — owned forever.
  *
@@ -211,7 +261,7 @@ function formatPrice(amount: number, currencyCode?: string): string {
  */
 export async function purchaseCollection(collectionId: string, explicitProductId?: string): Promise<boolean> {
   if (!Purchases) throw new Error('Store not available on this platform')
-  const productId = explicitProductId?.trim() || collectionProductId(collectionId)
+  const productId = storeProductId(collectionId, explicitProductId)
   let products: any[] = []
   try {
     products = await Purchases.getProducts([productId])

@@ -5,6 +5,7 @@ import type { PageSizeKey } from '../data/pageSizes';
 import { Upload, loadUploads, persistUploads } from '../lib/uploads';
 import { loadFavourites, persistFavourites } from '../lib/favourites';
 import { loadJournals, persistJournals } from '../lib/journals';
+import { getCollectionPrices, type StorePrice } from '../lib/revenuecat';
 
 /** Launch state drives where SCR-01 routes after the bar fills. */
 export type LaunchState = 'new' | 'returning';
@@ -48,6 +49,8 @@ interface AppState {
   hasStudio: boolean;
   shopItems: ShopItem[];
   collections: Collection[];
+  /** App Store prices by collection id; see useCollectionPrice. */
+  storePrices: Record<string, StorePrice>;
   /** Items just purchased and waiting to be "unwrapped" in the editor. */
   pendingDelivery: ShopItem[];
   /** Most-recently placed item ids, newest first (capped). */
@@ -98,6 +101,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   uploads: [],
   shopItems: SHOP_CATALOGUE,
   collections: FALLBACK_COLLECTIONS,
+  storePrices: {},
   setLaunchState: (launchState) => set({ launchState }),
   setJournals: (journals) => {
     void persistJournals(saveable(journals));
@@ -129,7 +133,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     return journal;
   },
   setShopItems: (items) => set({ shopItems: items }),
-  setCollections: (collections) => set({ collections }),
+  setCollections: (collections) => {
+    set({ collections });
+    // Merged, so a failed refresh keeps the prices already shown.
+    void getCollectionPrices(collections).then((fresh) =>
+      set((s) => ({ storePrices: { ...s.storePrices, ...fresh } })),
+    );
+  },
   markCollectionOwned: (id) =>
     set((s) => ({ ownedCollections: { ...s.ownedCollections, [id]: true } })),
   setHasStudio: (hasStudio) => set({ hasStudio }),

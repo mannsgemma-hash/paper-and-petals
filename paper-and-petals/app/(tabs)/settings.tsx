@@ -300,7 +300,7 @@ WHAT WE COLLECT
 • Push notifications. If you allow them, a device token is stored (via OneSignal) so we can send reminders and news. You can turn these off in your device settings.
 
 WHO WE SHARE WITH
-We do not sell your data. We use a small number of providers who process data on our behalf: Apple (payments), RevenueCat (purchase records, and your name and email), PostHog (analytics), OneSignal (notifications) and Meta (ad measurement). Each receives only what it needs. Meta may also use what it receives under its own privacy policy.
+We do not sell your data. We use a small number of providers who process data on our behalf: Apple (payments), RevenueCat (purchase records, when you view the Studio screen, and your name and email), PostHog (analytics), OneSignal (notifications) and Meta (ad measurement). Each receives only what it needs. Meta may also use what it receives under its own privacy policy.
 
 HOW LONG WE KEEP IT
 We keep your name, email and purchase records for as long as you use the app. You can ask us to delete your name and email at any time. We hold no copy of your journals to delete.
